@@ -1,4 +1,4 @@
-name: Build & Release Client Android (.aab & .apk)
+name: Deploy Web & Build Client Android
 
 on:
   push:
@@ -26,7 +26,7 @@ on:
         description: 'Custom VITE_API_BASE_URL for build'
         required: false
         type: string
-        default: ''
+        default: 'http://webstack-test1.fwh.is'
       app_id_suffix:
         description: 'Custom Android appId suffix (uk.codix.webstack.client.<suffix>)'
         required: false
@@ -37,6 +37,55 @@ permissions:
   contents: write
 
 jobs:
+  # 1. بناء ورفع نسخة الويب على الاستضافة التجريبية تلقائياً
+  deploy-web:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install npm dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Build web bundle for Staging
+        env:
+          VITE_API_BASE_URL: ${{ inputs.api_base_url || 'http://webstack-test1.fwh.is' }}
+          VITE_BASE_PATH: '/client-app/'
+        run: npm run build
+
+      - name: Detect htdocs path & Upload via FTP
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y lftp
+          lftp -u "$FTP_USERNAME","$FTP_PASSWORD" "$FTP_SERVER" << 'EOF'
+          set ftp:ssl-allow no
+          set net:timeout 30
+          set net:max-retries 3
+          set net:reconnect-interval-base 5
+          
+          # اكتشاف مجلد الاستضافة الصحيح تلقائياً
+          cd /webstack-test1.fwh.is/htdocs || cd /htdocs
+          mkdir -p client-app
+          cd client-app
+          mirror -R --delete --verbose dist/ .
+          bye
+          EOF
+
+  # 2. بناء تطبيق الأندرويد (منفصل تماماً عشان لو حصل فيه أي مشكلة ما يوقفش رفع الموقع)
   build-android:
     runs-on: ubuntu-latest
 
@@ -54,9 +103,6 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
 
       - name: Install ImageMagick for 512x512 icon generation
         run: |
@@ -109,7 +155,7 @@ jobs:
             }
 
             cap.server = cap.server || {};
-            let baseServerUrl = cap.server.url || "https://shipping-system.codix.uk/client-app/";
+            let baseServerUrl = cap.server.url || "http://webstack-test1.fwh.is/client-app/";
             if (apiBaseUrl && /^https?:\/\//i.test(apiBaseUrl)) {
               try {
                 const apiOrigin = new URL(apiBaseUrl).origin;
@@ -147,7 +193,7 @@ jobs:
 
       - name: Build web bundle
         env:
-          VITE_API_BASE_URL: ${{ inputs.api_base_url }}
+          VITE_API_BASE_URL: ${{ inputs.api_base_url || 'http://webstack-test1.fwh.is' }}
           VITE_BASE_PATH: '/'
         run: npm run build
 
