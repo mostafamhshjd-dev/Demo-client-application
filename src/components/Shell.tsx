@@ -13,7 +13,7 @@ import {
 import React from 'react';
 import { ASSETS } from '../data/assets';
 import { getStoredCurrencySymbol } from '../services/api';
-import { MerchantProfile, RouteId } from '../types/logistics';
+import { MerchantProfile, RouteId, TenantBranding } from '../types/logistics';
 import { AnimatedAvatar } from './AnimatedAvatar';
 import { OfflineIndicator } from './PWAComponents';
 import { SafeImage } from './SafeImage';
@@ -22,6 +22,7 @@ interface ShellProps {
   activeRoute: RouteId;
   onNavigate: (route: RouteId) => void;
   merchant: MerchantProfile;
+  branding?: TenantBranding | null;
   onRefresh?: () => void;
   toastMessage: string | null;
   children: React.ReactNode;
@@ -43,11 +44,14 @@ export const Shell: React.FC<ShellProps> = ({
   activeRoute,
   onNavigate,
   merchant,
+  branding,
   onRefresh,
   toastMessage,
   children,
 }) => {
   const activeCurrency = merchant.currencySymbol || getStoredCurrencySymbol();
+  const brandName = branding?.name || merchant.companyName || 'منصة الإرسال';
+  const brandLogo = branding?.logoUrl || merchant.companyLogoUrl || ASSETS.webstackLogo;
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex flex-col lg:flex-row overflow-x-hidden">
@@ -56,8 +60,9 @@ export const Shell: React.FC<ShellProps> = ({
         <div className="p-5 flex items-center gap-3 border-b border-outline-variant/15">
           <div className="relative shrink-0 w-10 h-10 rounded-xl bg-white p-1.5 flex items-center justify-center ring-1 ring-secondary/40">
             <SafeImage
-              src={ASSETS.webstackLogo}
-              alt="شعار WebStack Client"
+              src={brandLogo}
+              fallbackSrc={ASSETS.webstackLogo}
+              alt={`شعار ${brandName}`}
               className="w-full h-full object-contain"
               fallbackIcon="local_shipping"
             />
@@ -65,8 +70,8 @@ export const Shell: React.FC<ShellProps> = ({
           </div>
           <div className="flex flex-col text-right min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="text-base font-bold text-on-surface whitespace-nowrap">منصة الإرسال</span>
-              <span className="text-[11px] text-secondary font-semibold">· متصل</span>
+              <span className="text-base font-bold text-on-surface truncate">{brandName}</span>
+              <span className="text-[11px] text-secondary font-semibold shrink-0">· متصل</span>
             </div>
             <span className="text-xs text-on-surface-variant truncate">مركز تحكم التاجر</span>
           </div>
@@ -135,21 +140,22 @@ export const Shell: React.FC<ShellProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('merchant-dashboard')}
-            className="flex items-center gap-3 text-right"
+            className="flex items-center gap-3 text-right min-w-0"
           >
-            <div className="relative flex items-center justify-center w-9 h-9 rounded-xl bg-white p-1 ring-1 ring-secondary/40">
+            <div className="relative shrink-0 flex items-center justify-center w-9 h-9 rounded-xl bg-white p-1 ring-1 ring-secondary/40">
               <SafeImage
-                src={ASSETS.webstackLogo}
-                alt="WebStack Client"
+                src={brandLogo}
+                fallbackSrc={ASSETS.webstackLogo}
+                alt={brandName}
                 className="w-full h-full object-contain"
                 fallbackIcon="local_shipping"
               />
               <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-secondary rounded-full ring-2 ring-surface" />
             </div>
-            <div className="flex flex-col text-right">
+            <div className="flex flex-col text-right min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-base font-bold text-on-surface">منصة الإرسال</span>
-                <span className="text-[11px] text-secondary font-semibold">· متصل</span>
+                <span className="text-base font-bold text-on-surface truncate">{brandName}</span>
+                <span className="text-[11px] text-secondary font-semibold shrink-0">· متصل</span>
               </div>
               <span className="text-[10px] text-on-surface-variant font-telemetry tracking-wide">
                 مركز تحكم التاجر

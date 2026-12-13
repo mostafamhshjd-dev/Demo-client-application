@@ -25,16 +25,20 @@ import {
   loginMerchant,
   setStoredTenantSlug,
 } from '../services/api';
-import { MerchantProfile } from '../types/logistics';
+import { MerchantProfile, TenantBranding } from '../types/logistics';
 import { SafeImage } from './SafeImage';
 
 interface LoginScreenProps {
+  branding?: TenantBranding | null;
+  onTenantSlugChange?: (slug: string) => void;
   onLoginSuccess: (merchant: MerchantProfile) => void;
   onGoToRegister: () => void;
   onShowToast: (msg: string) => void;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
+  branding,
+  onTenantSlugChange,
   onLoginSuccess,
   onGoToRegister,
   onShowToast,
@@ -114,8 +118,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           <div className="relative mb-3">
             <div className="w-20 h-20 rounded-2xl bg-white p-2 shadow-xl flex items-center justify-center relative overflow-hidden">
               <SafeImage
-                src={ASSETS.webstackLogo}
-                alt="WebStack Client"
+                src={branding?.logoUrl || ASSETS.webstackLogo}
+                fallbackSrc={ASSETS.webstackLogo}
+                alt={branding?.name || 'WebStack Client'}
                 className="w-16 h-16 object-contain relative z-10"
                 fallbackIcon="local_shipping"
               />
@@ -124,7 +129,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <Truck className="w-3.5 h-3.5" />
             </div>
           </div>
-          <h1 className="text-2xl font-bold text-on-surface mb-1">WebStack Client</h1>
+          <h1 className="text-2xl font-bold text-on-surface mb-1">
+            {branding?.name || 'WebStack Client'}
+          </h1>
           <p className="text-sm text-on-surface-variant">
             بوابة التجار والمرسلين المعتمدة لإدارة وتوجيه الشحنات
           </p>
@@ -175,6 +182,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     const val = e.target.value;
                     setTenantSlug(val);
                     setStoredTenantSlug(val);
+                    onTenantSlugChange?.(val);
                   }}
                   placeholder="أدخل كود الشركة (مثال: company-slug)"
                   className="w-full bg-transparent px-3 py-3 text-sm font-telemetry text-on-surface placeholder:text-outline focus:outline-none text-left"
@@ -278,7 +286,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
         {!isInstalled && (
           <a
-            href="./download.html"
+            href={
+              tenantSlug.trim()
+                ? `./download.html?c=${encodeURIComponent(tenantSlug.trim())}`
+                : './download.html'
+            }
             className="mt-3 w-full py-2.5 px-4 rounded-xl bg-surface-container border border-outline-variant/25 hover:bg-surface-container-high text-secondary text-xs font-bold flex items-center justify-center gap-2 transition-colors"
           >
             <Smartphone className="w-4 h-4 shrink-0" />

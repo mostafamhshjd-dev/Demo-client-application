@@ -5,9 +5,8 @@ import path from 'path';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(({ command }) => {
-  return {
-    base: command === 'serve' ? '/' : '/client-app/',
+export default defineConfig({
+  base: process.env.VITE_BASE_PATH || '/',
     plugins: [
       react(),
       tailwindcss(),
@@ -93,7 +92,6 @@ export default defineConfig(({ command }) => {
       port: 3000,
       allowedHosts: true,
       hmr: process.env.DISABLE_HMR !== 'true',
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
-    },
-  };
+    watch: process.env.DISABLE_HMR === 'true' ? null : {},
+  },
 });

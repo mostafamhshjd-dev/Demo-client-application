@@ -23,6 +23,7 @@ import {
   Shipment,
   ShipmentMapMode,
   ShipmentsListResponse,
+  TenantBranding,
   TrackingStep,
   TrackResponse,
 } from '../types/logistics';
@@ -31,10 +32,33 @@ const isProductionHost =
   typeof window !== 'undefined' &&
   window.location.hostname === 'shipping-system.codix.uk';
 
-export const API_BASE_URL = isProductionHost
+const envApiBaseUrl = (import.meta.env.VITE_API_BASE_URL || '')
+  .trim()
+  .replace(/\/+$/, '');
+
+export const API_BASE_URL = envApiBaseUrl
+  ? envApiBaseUrl
+  : isProductionHost
   ? '/api/v1'
   : 'https://shipping-system.codix.uk/api/v1';
-export const PRINT_SHIPMENT_BASE_URL = isProductionHost
+
+export const API_ORIGIN = (() => {
+  if (/^https?:\/\//i.test(API_BASE_URL)) {
+    try {
+      return new URL(API_BASE_URL).origin;
+    } catch {
+      // fallback below
+    }
+  }
+  if (typeof window !== 'undefined') {
+    return window.location.origin;
+  }
+  return 'https://shipping-system.codix.uk';
+})();
+
+export const PRINT_SHIPMENT_BASE_URL = envApiBaseUrl
+  ? `${API_ORIGIN}/client/print_shipments.php`
+  : isProductionHost
   ? '/client/print_shipments.php'
   : 'https://shipping-system.codix.uk/client/print_shipments.php';
 
@@ -42,6 +66,7 @@ const TOKEN_KEY = 'webstack_client_token';
 const MERCHANT_KEY = 'webstack_client_merchant';
 const CURRENCY_KEY = 'webstack_client_currency';
 const TENANT_KEY = 'webstack_client_tenant';
+const BRANDING_KEY_PREFIX = 'webstack_client_branding_';
 export const DEFAULT_CURRENCY_SYMBOL = 'ج.م';
 
 type UnauthorizedHandler = () => void;
@@ -159,6 +184,83 @@ export function clearAuthSession() {
   } catch {
     // ignore storage errors
   }
+}
+
+function getBrandingStorageKey(slug: string): string {
+  return `${BRANDING_KEY_PREFIX}${slug.trim()}`;
+}
+
+export function sanitizeExternalAssetUrl(rawUrl?: string): string | undefined {
+  if (!rawUrl) return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  if (/^data:image\/(png|jpe?g|webp|gif|svg\+xml);/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('//')) {
+    return `https:${trimmed}`;
+  }
+  if (trimmed.startsWith('/')) {
+    return `${API_ORIGIN}${trimmed}`;
+  }
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return `${API_ORIGIN}/${trimmed.replace(/^\.?\//, '')}`;
+  }
+  return undefined;
+}
+
+export function getStoredTenantBranding(slug?: string): TenantBranding | null {
+  const cleanSlug = (slug ?? getStoredTenantSlug()).trim();
+  if (!cleanSlug) return null;
+  try {
+    const raw =
+      localStorage.getItem(getBrandingStorageKey(cleanSlug)) ||
+      localStorage.getItem(getBrandingStorageKey(cleanSlug.toLowerCase()));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as TenantBranding;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredTenantBranding(branding: TenantBranding): void {
+  const cleanSlug = branding.slug.trim();
+  if (!cleanSlug) return;
+  const existing = getStoredTenantBranding(cleanSlug);
+  const merged: TenantBranding = {
+    slug: cleanSlug,
+    name: branding.name?.trim() || existing?.name || cleanSlug,
+    appName: branding.appName?.trim() || existing?.appName,
+    logoUrl: branding.logoUrl || existing?.logoUrl,
+    apkUrl: branding.apkUrl || existing?.apkUrl,
+    primaryColor: branding.primaryColor || existing?.primaryColor,
+    currencySymbol: branding.currencySymbol || existing?.currencySymbol,
+    supportPhone: branding.supportPhone || existing?.supportPhone,
+  };
+  try {
+    localStorage.setItem(getBrandingStorageKey(cleanSlug), JSON.stringify(merged));
+    if (cleanSlug.toLowerCase() !== cleanSlug) {
+      localStorage.setItem(getBrandingStorageKey(cleanSlug.toLowerCase()), JSON.stringify(merged));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getTenantManifestUrl(slug?: string): string {
+  const cleanSlug = (slug ?? getStoredTenantSlug()).trim();
+  if (!cleanSlug) {
+    const base = import.meta.env.BASE_URL.endsWith('/')
+      ? import.meta.env.BASE_URL
+      : `${import.meta.env.BASE_URL}/`;
+    return `${base}manifest.json`;
+  }
+  return `${API_BASE_URL}/tenant/manifest.php?c=${encodeURIComponent(cleanSlug)}&app=client`;
 }
 
 export function getPrintShipmentUrl(shipmentId: string, tenantSlug?: string): string {
@@ -765,6 +867,15 @@ function mapShipment(raw: Record<string, unknown>, fallbackCurrency?: string): S
       companyObj?.name,
       companyObj?.company_name
     ),
+    companyLogoUrl: sanitizeExternalAssetUrl(
+      nonEmptyStr(
+        raw.company_logo,
+        raw.company_logo_url,
+        raw.logo_url,
+        companyObj?.logo_url,
+        companyObj?.logo
+      )
+    ),
     notes: str(raw.notes || raw.merchant_note || raw.delivery_notes, ''),
     merchantNotes,
     timeline: mapTimeline(raw.timeline || raw.history || raw.logs || raw.tracking_history),
@@ -784,6 +895,8 @@ function extractTenantSlug(
         : undefined;
     const slug = nonEmptyStr(
       tenantObj?.slug,
+      tenantObj?.tenant_slug,
+      tenantObj?.code,
       container.tenant_slug,
       container.tenantSlug
     );
@@ -792,12 +905,111 @@ function extractTenantSlug(
   return undefined;
 }
 
+function extractTenantBrandingFromContainers(
+  fallbackSlug?: string,
+  ...containers: Array<Record<string, unknown> | null | undefined>
+): TenantBranding | null {
+  let tenantObj: Record<string, unknown> | undefined;
+  let brandingObj: Record<string, unknown> | undefined;
+
+  for (const container of containers) {
+    if (!container || typeof container !== 'object') continue;
+    if (!tenantObj && container.tenant && typeof container.tenant === 'object') {
+      tenantObj = container.tenant as Record<string, unknown>;
+    }
+    if (!brandingObj && container.branding && typeof container.branding === 'object') {
+      brandingObj = container.branding as Record<string, unknown>;
+    }
+  }
+
+  const ordered = [brandingObj, tenantObj, ...containers].filter(
+    (item): item is Record<string, unknown> => Boolean(item && typeof item === 'object')
+  );
+
+  const slug =
+    nonEmptyStr(
+      ...ordered.flatMap((c) => [c.slug, c.tenant_slug, c.tenantSlug, c.code]),
+      fallbackSlug
+    ) || '';
+
+  const name =
+    nonEmptyStr(
+      ...ordered.flatMap((c) => [
+        c.app_name,
+        c.appName,
+        c.display_name,
+        c.company_name,
+        c.companyName,
+        c.brand_name,
+        c.name,
+        c.title,
+      ])
+    ) || '';
+
+  const appName = nonEmptyStr(
+    ...ordered.flatMap((c) => [c.app_name, c.appName, c.short_name, c.name])
+  );
+
+  const rawLogoUrl = nonEmptyStr(
+    ...ordered.flatMap((c) => [
+      c.logo_url,
+      c.logoUrl,
+      c.company_logo_url,
+      c.company_logo,
+      c.logo,
+      c.icon_url,
+      c.iconUrl,
+      c.icon,
+    ])
+  );
+
+  const rawApkUrl = nonEmptyStr(
+    ...ordered.flatMap((c) => [
+      c.apk_url,
+      c.apkUrl,
+      c.android_apk_url,
+      c.androidApkUrl,
+      c.download_url,
+      c.downloadUrl,
+    ])
+  );
+
+  const primaryColor = nonEmptyStr(
+    ...ordered.flatMap((c) => [c.primary_color, c.primaryColor, c.theme_color, c.themeColor])
+  );
+  const currencySymbol = nonEmptyStr(
+    ...ordered.flatMap((c) => [c.currency_symbol, c.currencySymbol])
+  );
+  const supportPhone = nonEmptyStr(
+    ...ordered.flatMap((c) => [c.support_phone, c.supportPhone, c.hotline])
+  );
+
+  const logoUrl = sanitizeExternalAssetUrl(rawLogoUrl);
+  const apkUrl = sanitizeExternalAssetUrl(rawApkUrl);
+
+  if (!slug || (!name && !logoUrl && !apkUrl)) {
+    return null;
+  }
+
+  return {
+    slug,
+    name: name || slug,
+    appName,
+    logoUrl,
+    apkUrl,
+    primaryColor,
+    currencySymbol,
+    supportPhone,
+  };
+}
+
 function mapMerchantProfile(
   raw: Record<string, unknown>,
   ...extraContainers: Array<Record<string, unknown> | null | undefined>
 ): MerchantProfile {
   const currencySymbol = extractCurrencySymbol(raw, ...extraContainers);
   const tenantSlug = extractTenantSlug(raw, ...extraContainers);
+  const branding = extractTenantBrandingFromContainers(tenantSlug, raw, ...extraContainers);
   return {
     storeName: str(
       raw.store_name || raw.company_name || raw.business_name || raw.name || raw.username,
@@ -809,11 +1021,43 @@ function mapMerchantProfile(
     email: str(raw.email, ''),
     code: str(raw.code || raw.client_code || raw.id, ''),
     tenantSlug,
+    companyName: branding?.name,
+    companyLogoUrl: branding?.logoUrl,
     currencySymbol,
     availableBalance: num(raw.available_balance ?? raw.balance ?? raw.wallet_balance),
     pendingBalance: num(raw.pending_balance ?? raw.cod_pending ?? raw.under_collection),
     monthlyCollected: num(raw.monthly_collected ?? raw.total_collected ?? raw.month_sales),
   };
+}
+
+// 0. Tenant Branding API
+export async function fetchTenantBranding(
+  slug: string,
+  signal?: AbortSignal
+): Promise<TenantBranding | null> {
+  const cleanSlug = slug.trim();
+  if (!cleanSlug) {
+    return null;
+  }
+
+  const res = await apiRequest<Record<string, unknown>>('/tenant/branding.php', {
+    method: 'GET',
+    params: { c: cleanSlug },
+    skipAuth: true,
+    signal,
+  });
+
+  const data = (res.data as Record<string, unknown>) || res;
+  const branding = extractTenantBrandingFromContainers(cleanSlug, data, res);
+  if (!branding) {
+    return null;
+  }
+
+  if (branding.currencySymbol) {
+    setStoredCurrencySymbol(branding.currencySymbol);
+  }
+  setStoredTenantBranding(branding);
+  return branding;
 }
 
 // 1. Auth API
@@ -858,15 +1102,37 @@ export async function loginMerchant(
     data;
 
   const returnedTenantSlug = extractTenantSlug(res, data, userObj);
+  const resolvedSlug = returnedTenantSlug || cleanSlug;
   if (returnedTenantSlug) {
     setStoredTenantSlug(returnedTenantSlug);
   }
 
+  const tenantContainer =
+    (res.tenant as Record<string, unknown> | undefined) ||
+    (data.tenant as Record<string, unknown> | undefined) ||
+    (userObj.tenant as Record<string, unknown> | undefined);
+  const brandingContainer =
+    (res.branding as Record<string, unknown> | undefined) ||
+    (data.branding as Record<string, unknown> | undefined);
+
+  const syncedBranding = extractTenantBrandingFromContainers(
+    resolvedSlug,
+    brandingContainer,
+    tenantContainer,
+    res,
+    data
+  );
+  if (syncedBranding) {
+    setStoredTenantBranding(syncedBranding);
+  }
+
   const merchant = mapMerchantProfile(userObj, data, res);
-  if (returnedTenantSlug) {
-    merchant.tenantSlug = returnedTenantSlug;
-  } else if (cleanSlug) {
-    merchant.tenantSlug = cleanSlug;
+  if (resolvedSlug) {
+    merchant.tenantSlug = resolvedSlug;
+  }
+  if (syncedBranding) {
+    merchant.companyName = syncedBranding.name;
+    merchant.companyLogoUrl = syncedBranding.logoUrl;
   }
 
   setStoredToken(token);
@@ -1767,6 +2033,26 @@ export async function fetchProfile(): Promise<MerchantProfile> {
   const data = (res.data as Record<string, unknown>) || res;
   const profileObj = (data.profile as Record<string, unknown>) || (data.client as Record<string, unknown>) || data;
   const mapped = mapMerchantProfile(profileObj, data, res);
+  const resolvedSlug = mapped.tenantSlug || getStoredTenantSlug();
+  if (resolvedSlug) {
+    const tenantContainer =
+      (res.tenant as Record<string, unknown> | undefined) ||
+      (data.tenant as Record<string, unknown> | undefined) ||
+      (profileObj.tenant as Record<string, unknown> | undefined);
+    const brandingContainer =
+      (res.branding as Record<string, unknown> | undefined) ||
+      (data.branding as Record<string, unknown> | undefined);
+    const syncedBranding = extractTenantBrandingFromContainers(
+      resolvedSlug,
+      brandingContainer,
+      tenantContainer
+    );
+    if (syncedBranding) {
+      setStoredTenantBranding(syncedBranding);
+      mapped.companyName = syncedBranding.name;
+      mapped.companyLogoUrl = syncedBranding.logoUrl;
+    }
+  }
   setStoredMerchant(mapped);
   return mapped;
 }

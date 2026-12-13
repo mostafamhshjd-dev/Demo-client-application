@@ -329,6 +329,7 @@
         <div class="brand-header">
           <div class="logo-box">
             <img
+              id="brand-logo-img"
               src="./assets/aistudio/webstack-logo_e36329d4.png"
               alt="شعار WebStack"
               referrerpolicy="no-referrer"
@@ -342,6 +343,7 @@
         </div>
 
         <a
+          id="btn-apk-download"
           href="https://github.com/mostafamhshjd-dev/Client-application/releases/download/latest/webstack-client.apk"
           download="webstack-client.apk"
           class="btn-apk"
@@ -354,7 +356,7 @@
           <span>تحميل تطبيق أندرويد (APK)</span>
         </a>
 
-        <a href="./" class="btn-web">
+        <a id="btn-web-open" href="./" class="btn-web">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="10" />
             <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
@@ -391,7 +393,7 @@
           </div>
         </div>
 
-        <a href="./" class="btn-ios">
+        <a id="btn-ios-open" href="./" class="btn-ios">
           <span>فتح التطبيق على الآيفون</span>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M15 3h6v6" />
@@ -416,7 +418,162 @@
         </div>
       </section>
 
-      <p class="footer-note">WebStack Client · بوابة التاجر المعتمدة</p>
+      <p id="footer-brand-note" class="footer-note">WebStack Client · بوابة التاجر المعتمدة</p>
     </main>
+
+    <script>
+      (function () {
+        var FALLBACK_LOGO = './assets/aistudio/webstack-logo_e36329d4.png';
+        var params = new URLSearchParams(window.location.search);
+        var tenantCode = (params.get('c') || '').trim();
+        if (!tenantCode) return;
+
+        var encodedSlug = encodeURIComponent(tenantCode);
+        var webUrl = './?c=' + encodedSlug;
+        var btnWeb = document.getElementById('btn-web-open');
+        var btnIos = document.getElementById('btn-ios-open');
+        if (btnWeb) btnWeb.setAttribute('href', webUrl);
+        if (btnIos) btnIos.setAttribute('href', webUrl);
+
+        var isProdHost = window.location.hostname === 'shipping-system.codix.uk';
+        var apiBase = isProdHost ? '/api/v1' : 'https://shipping-system.codix.uk/api/v1';
+        var apiOrigin = isProdHost ? window.location.origin : 'https://shipping-system.codix.uk';
+
+        function sanitizeUrl(raw) {
+          if (!raw || typeof raw !== 'string') return '';
+          var trimmed = raw.trim();
+          if (!trimmed) return '';
+          if (/^https?:\/\//i.test(trimmed)) return trimmed;
+          if (/^data:image\/(png|jpe?g|webp|gif|svg\+xml);/i.test(trimmed)) return trimmed;
+          if (trimmed.indexOf('//') === 0) return 'https:' + trimmed;
+          if (trimmed.charAt(0) === '/') return apiOrigin + trimmed;
+          if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+            return apiOrigin + '/' + trimmed.replace(/^\.?\//, '');
+          }
+          return '';
+        }
+
+        function firstNonEmpty(list) {
+          for (var i = 0; i < list.length; i++) {
+            var v = list[i];
+            if (typeof v === 'string' && v.trim().length > 0) return v.trim();
+          }
+          return '';
+        }
+
+        function applyBranding(rawPayload) {
+          if (!rawPayload || typeof rawPayload !== 'object') return;
+          var data = rawPayload.data && typeof rawPayload.data === 'object' ? rawPayload.data : rawPayload;
+          var tenant = data.tenant && typeof data.tenant === 'object' ? data.tenant : {};
+          var branding = data.branding && typeof data.branding === 'object' ? data.branding : {};
+
+          var companyName = firstNonEmpty([
+            branding.app_name,
+            branding.name,
+            branding.company_name,
+            tenant.app_name,
+            tenant.name,
+            tenant.company_name,
+            data.app_name,
+            data.appName,
+            data.display_name,
+            data.company_name,
+            data.companyName,
+            data.name,
+            rawPayload.name,
+          ]);
+
+          var rawLogo = firstNonEmpty([
+            branding.logo_url,
+            branding.logo,
+            tenant.logo_url,
+            tenant.logo,
+            data.logo_url,
+            data.logoUrl,
+            data.company_logo_url,
+            data.logo,
+            data.icon_url,
+            data.iconUrl,
+            rawPayload.logo_url,
+          ]);
+
+          var rawApk = firstNonEmpty([
+            branding.apk_url,
+            branding.download_url,
+            tenant.apk_url,
+            tenant.download_url,
+            data.apk_url,
+            data.apkUrl,
+            data.android_apk_url,
+            data.androidApkUrl,
+            data.download_url,
+            data.downloadUrl,
+            rawPayload.apk_url,
+          ]);
+
+          var logoUrl = sanitizeUrl(rawLogo);
+          var apkUrl = sanitizeUrl(rawApk);
+
+          if (companyName) {
+            document.title = 'تحميل تطبيق ' + companyName;
+            var titleEl = document.getElementById('android-app-title');
+            if (titleEl) titleEl.textContent = 'تطبيق ' + companyName;
+            var footerEl = document.getElementById('footer-brand-note');
+            if (footerEl) footerEl.textContent = companyName + ' · بوابة التاجر المعتمدة';
+          }
+
+          if (logoUrl) {
+            var logoEl = document.getElementById('brand-logo-img');
+            if (logoEl) {
+              logoEl.onerror = function () {
+                logoEl.onerror = null;
+                logoEl.src = FALLBACK_LOGO;
+              };
+              logoEl.src = logoUrl;
+              if (companyName) logoEl.alt = 'شعار ' + companyName;
+            }
+            var appleIcon = document.querySelector('link[rel="apple-touch-icon"]');
+            if (appleIcon) appleIcon.setAttribute('href', logoUrl);
+            var favicon = document.querySelector('link[rel="icon"]');
+            if (favicon) {
+              favicon.setAttribute('href', logoUrl);
+              favicon.removeAttribute('type');
+            }
+          }
+
+          if (apkUrl) {
+            var btnApk = document.getElementById('btn-apk-download');
+            if (btnApk) {
+              btnApk.setAttribute('href', apkUrl);
+              var safeSlug = tenantCode.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+              btnApk.setAttribute('download', (safeSlug || 'webstack') + '-client.apk');
+            }
+          }
+        }
+
+        try {
+          var cachedRaw = localStorage.getItem('webstack_client_branding_' + tenantCode);
+          if (cachedRaw) {
+            applyBranding(JSON.parse(cachedRaw));
+          }
+        } catch (e) {
+          // ignore storage errors
+        }
+
+        fetch(apiBase + '/tenant/branding.php?c=' + encodedSlug + '&t=' + Date.now(), {
+          headers: { Accept: 'application/json', 'X-Tenant-Slug': tenantCode },
+        })
+          .then(function (res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+          })
+          .then(function (json) {
+            applyBranding(json);
+          })
+          .catch(function () {
+            // keep cached or default branding gracefully
+          });
+      })();
+    </script>
   </body>
 </html>

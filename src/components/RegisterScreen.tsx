@@ -36,12 +36,19 @@ import {
   registerMerchant,
   setStoredTenantSlug,
 } from '../services/api';
-import { BranchOption, GovernorateOption, RegistrationResult } from '../types/logistics';
+import {
+  BranchOption,
+  GovernorateOption,
+  RegistrationResult,
+  TenantBranding,
+} from '../types/logistics';
 import { attachEsriWithOsmFallback } from '../utils/leafletTiles';
 import { createPickerPinIcon } from '../utils/mapMarkers';
 import { SafeImage } from './SafeImage';
 
 interface RegisterScreenProps {
+  branding?: TenantBranding | null;
+  onTenantSlugChange?: (slug: string) => void;
   onGoToLogin: () => void;
   onShowToast: (msg: string) => void;
 }
@@ -102,6 +109,8 @@ function getPasswordStrength(pw: string): {
 }
 
 export const RegisterScreen: React.FC<RegisterScreenProps> = ({
+  branding,
+  onTenantSlugChange,
   onGoToLogin,
   onShowToast,
 }) => {
@@ -428,7 +437,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
           <div className="space-y-2">
             <div className="inline-flex items-center gap-1.5 text-xs font-bold text-secondary">
               <BadgeCheck className="w-4 h-4" />
-              <span>WebStack Client</span>
+              <span>{branding?.name || 'WebStack Client'}</span>
             </div>
             <h1 className="text-xl font-bold text-on-surface">
               تم استلام طلبك — الحساب قيد المراجعة
@@ -488,12 +497,19 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
 
           <div className="flex items-center gap-2.5 bg-surface-container px-3.5 py-1.5 rounded-xl shadow-sm">
             <SafeImage
-              src={ASSETS.webstackLogo}
-              alt="WebStack"
+              src={branding?.logoUrl || ASSETS.webstackLogo}
+              fallbackSrc={ASSETS.webstackLogo}
+              alt={branding?.name || 'WebStack'}
               className="w-6 h-6 rounded-md object-contain bg-white p-0.5"
               fallbackIcon="local_shipping"
             />
-            <span className="text-xs font-bold text-on-surface font-telemetry">WebStack</span>
+            <span
+              className={`text-xs font-bold text-on-surface ${
+                branding?.name ? '' : 'font-telemetry'
+              }`}
+            >
+              {branding?.name || 'WebStack'}
+            </span>
             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-secondary/15 text-secondary">
               Client
             </span>
@@ -557,6 +573,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                       const val = e.target.value;
                       setTenantSlug(val);
                       setStoredTenantSlug(val);
+                      onTenantSlugChange?.(val);
                       setGovernorates([]);
                       setBranches([]);
                       setGovernorateId('');
@@ -977,8 +994,12 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
             />
             <span className="text-xs text-on-surface-variant leading-relaxed">
               أوافق على شروط الاستخدام وميثاق الخدمة وسياسة الخصوصية المعتمدة لدى{' '}
-              <strong className="text-on-surface font-telemetry">WebStack</strong>، وأقر بصحة بيانات
-              المتجر والموقع الجغرافي.
+              <strong
+                className={`text-on-surface ${branding?.name ? '' : 'font-telemetry'}`}
+              >
+                {branding?.name || 'WebStack'}
+              </strong>
+              ، وأقر بصحة بيانات المتجر والموقع الجغرافي.
             </span>
           </label>
 

@@ -2,7 +2,11 @@ import { Smartphone, WifiOff } from 'lucide-react';
 import React, { useState } from 'react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 
-export const PWAInstallRow: React.FC = () => {
+interface PWAInstallRowProps {
+  appName?: string;
+}
+
+export const PWAInstallRow: React.FC<PWAInstallRowProps> = ({ appName }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
@@ -30,7 +34,9 @@ export const PWAInstallRow: React.FC = () => {
             <Smartphone className="w-5 h-5" />
           </div>
           <div className="flex flex-col">
-            <span className="text-xs font-bold text-on-surface">تثبيت تطبيق WebStack Client</span>
+            <span className="text-xs font-bold text-on-surface">
+              تثبيت تطبيق {appName || 'WebStack Client'}
+            </span>
             <span className="text-[11px] text-on-surface-variant">
               تشغيل سريع كتطبيق مستقل على الجهاز
             </span>

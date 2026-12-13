@@ -57,6 +57,7 @@ export interface Shipment {
   merchantPhone?: string;
   branchName?: string;
   companyName?: string;
+  companyLogoUrl?: string;
   notes?: string;
   merchantNotes?: string[];
   timeline: TrackingStep[];
@@ -200,6 +201,17 @@ export interface InvoiceDetail extends InvoiceSummary {
   }[];
 }
 
+export interface TenantBranding {
+  slug: string;
+  name: string;
+  appName?: string;
+  logoUrl?: string;
+  apkUrl?: string;
+  primaryColor?: string;
+  currencySymbol?: string;
+  supportPhone?: string;
+}
+
 export interface MerchantProfile {
   storeName: string;
   ownerName: string;
@@ -208,6 +220,8 @@ export interface MerchantProfile {
   email?: string;
   code?: string;
   tenantSlug?: string;
+  companyName?: string;
+  companyLogoUrl?: string;
   currencySymbol?: string;
   availableBalance: number;
   pendingBalance: number;

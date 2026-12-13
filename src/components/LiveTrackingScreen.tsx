@@ -37,9 +37,16 @@ import {
   cancelShipment,
   fetchShipmentDetails,
   getStoredCurrencySymbol,
+  getStoredTenantBranding,
   trackShipmentByNumber,
 } from '../services/api';
-import { MapLocation, Shipment, ShipmentMapMode, TrackResponse } from '../types/logistics';
+import {
+  MapLocation,
+  Shipment,
+  ShipmentMapMode,
+  TenantBranding,
+  TrackResponse,
+} from '../types/logistics';
 import { attachEsriWithOsmFallback } from '../utils/leafletTiles';
 import { createShipmentPinIcon, getShipmentPinVisual } from '../utils/mapMarkers';
 import { formatTelHref, formatWhatsAppHref } from '../utils/phone';
@@ -187,6 +194,7 @@ const ShipmentLeafletCanvas: React.FC<ShipmentLeafletCanvasProps> = ({
 interface LiveTrackingScreenProps {
   shipmentId: string;
   initialShipment?: Shipment | null;
+  branding?: TenantBranding | null;
   currencySymbol?: string;
   onBack: () => void;
   onCopyAwb: (awb: string) => void;
@@ -198,6 +206,7 @@ interface LiveTrackingScreenProps {
 export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
   shipmentId,
   initialShipment,
+  branding,
   currencySymbol,
   onBack,
   onCopyAwb,
@@ -205,6 +214,7 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
   onShipmentUpdated,
   onShowToast,
 }) => {
+  const activeBranding = branding ?? getStoredTenantBranding();
   const [shipment, setShipment] = useState<Shipment | null>(initialShipment || null);
   const [liveTrack, setLiveTrack] = useState<TrackResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -426,8 +436,13 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
             </button>
             <div className="w-8 h-8 rounded-lg bg-white p-1 flex items-center justify-center ring-1 ring-secondary/30">
               <SafeImage
-                src={ASSETS.webstackLogo}
-                alt="WebStack Client"
+                src={
+                  shipment?.companyLogoUrl ||
+                  activeBranding?.logoUrl ||
+                  ASSETS.webstackLogo
+                }
+                fallbackSrc={ASSETS.webstackLogo}
+                alt={shipment?.companyName || activeBranding?.name || 'WebStack Client'}
                 className="w-full h-full object-contain"
                 fallbackIcon="local_shipping"
               />
@@ -1172,6 +1187,7 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
         <WaybillPrintModal
           shipmentId={shipment.id}
           fallbackShipment={shipment}
+          branding={activeBranding}
           currencySymbol={activeCurrency}
           onClose={() => setPrintModalOpen(false)}
         />

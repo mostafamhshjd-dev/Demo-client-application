@@ -1,0 +1,229 @@
+name: Build & Release Client Android (.aab & .apk)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      tenant_slug:
+        description: 'Company code (tenant_slug) for custom branded build (leave empty for default)'
+        required: false
+        type: string
+        default: ''
+      app_name:
+        description: 'Custom Android app name (appName)'
+        required: false
+        type: string
+        default: ''
+      logo_url:
+        description: 'Custom company logo URL (PNG/JPG/WebP/SVG)'
+        required: false
+        type: string
+        default: ''
+      api_base_url:
+        description: 'Custom VITE_API_BASE_URL for build'
+        required: false
+        type: string
+        default: ''
+      app_id_suffix:
+        description: 'Custom Android appId suffix (uk.codix.webstack.client.<suffix>)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install ImageMagick for 512x512 icon generation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick
+
+      - name: Install npm dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Configure Capacitor & build metadata
+        env:
+          INPUT_TENANT_SLUG: ${{ inputs.tenant_slug }}
+          INPUT_APP_NAME: ${{ inputs.app_name }}
+          INPUT_API_BASE_URL: ${{ inputs.api_base_url }}
+          INPUT_APP_ID_SUFFIX: ${{ inputs.app_id_suffix }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+
+            const tenantSlug = (process.env.INPUT_TENANT_SLUG || "").trim();
+            const appName = (process.env.INPUT_APP_NAME || "").trim();
+            const apiBaseUrl = (process.env.INPUT_API_BASE_URL || "").trim().replace(/\/+$/, "");
+            const appIdSuffix = (process.env.INPUT_APP_ID_SUFFIX || "").trim();
+
+            const capPath = path.join(process.cwd(), "capacitor.config.json");
+            const cap = JSON.parse(fs.readFileSync(capPath, "utf8"));
+
+            if (appName) {
+              cap.appName = appName;
+            } else if (tenantSlug) {
+              cap.appName = `${tenantSlug} Client`;
+            }
+
+            const rawSuffix = appIdSuffix || tenantSlug;
+            if (rawSuffix) {
+              let cleanSuffix = rawSuffix
+                .toLowerCase()
+                .replace(/[^a-z0-9_]+/g, "_")
+                .replace(/^_+|_+$/g, "");
+              if (!cleanSuffix || /^[0-9]/.test(cleanSuffix)) {
+                cleanSuffix = `c_${cleanSuffix || "tenant"}`;
+              }
+              cap.appId = `uk.codix.webstack.client.${cleanSuffix}`;
+            }
+
+            cap.server = cap.server || {};
+            let baseServerUrl = cap.server.url || "https://shipping-system.codix.uk/client-app/";
+            if (apiBaseUrl && /^https?:\/\//i.test(apiBaseUrl)) {
+              try {
+                const apiOrigin = new URL(apiBaseUrl).origin;
+                const currentUrl = new URL(baseServerUrl);
+                baseServerUrl = `${apiOrigin}${currentUrl.pathname}`;
+              } catch {}
+            }
+
+            if (tenantSlug) {
+              const u = new URL(baseServerUrl);
+              u.searchParams.set("c", tenantSlug);
+              cap.server.url = u.toString();
+            } else {
+              cap.server.url = baseServerUrl;
+            }
+
+            fs.writeFileSync(capPath, JSON.stringify(cap, null, 2) + "\n", "utf8");
+            console.log("Updated capacitor.config.json:", JSON.stringify(cap, null, 2));
+
+            const safeSlug = tenantSlug
+              .toLowerCase()
+              .replace(/[^a-z0-9_-]+/g, "-")
+              .replace(/^-+|-+$/g, "");
+
+            const artifactBase = safeSlug ? `webstack-client-${safeSlug}` : "webstack-client";
+            const releaseTag = safeSlug ? `client-${safeSlug}` : "latest";
+            const releaseName = safeSlug
+              ? `${cap.appName} (${tenantSlug})`
+              : "WebStack Client (Latest)";
+
+            fs.appendFileSync(process.env.GITHUB_ENV, `ARTIFACT_BASE=${artifactBase}\n`);
+            fs.appendFileSync(process.env.GITHUB_ENV, `RELEASE_TAG=${releaseTag}\n`);
+            fs.appendFileSync(process.env.GITHUB_ENV, `RELEASE_NAME=${releaseName}\n`);
+          '
+
+      - name: Build web bundle
+        env:
+          VITE_API_BASE_URL: ${{ inputs.api_base_url }}
+          VITE_BASE_PATH: '/'
+        run: npm run build
+
+      - name: Prepare branded icons & Capacitor Android project
+        env:
+          LOGO_URL: ${{ inputs.logo_url }}
+        run: |
+          node scripts/ensure-android-permissions.mjs --prepare-assets --force
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx @capacitor/assets generate --android
+          npx cap sync android
+          node scripts/ensure-android-permissions.mjs
+
+      - name: Build Android Release (.aab & .apk)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+
+          GRADLE_SIGNING_ARGS=()
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release-keystore.jks
+            GRADLE_SIGNING_ARGS+=(
+              "-Pandroid.injected.signing.store.file=$(pwd)/release-keystore.jks"
+              "-Pandroid.injected.signing.store.password=$ANDROID_KEYSTORE_PASSWORD"
+              "-Pandroid.injected.signing.key.alias=$ANDROID_KEY_ALIAS"
+              "-Pandroid.injected.signing.key.password=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            )
+          fi
+
+          ./gradlew bundleRelease assembleRelease "${GRADLE_SIGNING_ARGS[@]}"
+
+          rm -f release-keystore.jks
+
+      - name: Collect .aab, .apk, and 512x512 Store Icon
+        run: |
+          mkdir -p release-outputs
+
+          AAB_FILE=$(find android/app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+          APK_FILE=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+
+          if [ -z "$AAB_FILE" ] || [ ! -f "$AAB_FILE" ]; then
+            echo "Error: .aab build output not found"
+            exit 1
+          fi
+          if [ -z "$APK_FILE" ] || [ ! -f "$APK_FILE" ]; then
+            echo "Error: .apk build output not found"
+            exit 1
+          fi
+          if [ ! -f assets/store-icon-512.png ]; then
+            echo "Error: 512x512 store icon not found"
+            exit 1
+          fi
+
+          cp "$AAB_FILE" "release-outputs/${ARTIFACT_BASE}.aab"
+          cp "$APK_FILE" "release-outputs/${ARTIFACT_BASE}.apk"
+          cp "assets/store-icon-512.png" "release-outputs/${ARTIFACT_BASE}-icon-512.png"
+          ls -lh release-outputs/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_BASE }}
+          path: release-outputs/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_NAME }}
+          files: release-outputs/*
+          make_latest: ${{ inputs.tenant_slug == '' }}

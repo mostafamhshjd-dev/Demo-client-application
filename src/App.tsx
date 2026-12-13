@@ -1,5 +1,5 @@
 import { CheckCheck } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CreateOrderScreen } from './components/CreateOrderScreen';
 import { DashboardScreen } from './components/DashboardScreen';
 import { LiveFleetMapScreen } from './components/LiveFleetMapScreen';
@@ -13,13 +13,23 @@ import {
   ApiError,
   fetchDashboard,
   fetchProfile,
+  fetchTenantBranding,
   getStoredCurrencySymbol,
   getStoredMerchant,
+  getStoredTenantBranding,
+  getStoredTenantSlug,
   getStoredToken,
+  getTenantManifestUrl,
   setUnauthorizedHandler,
   syncTenantSlugFromUrl,
 } from './services/api';
-import { DashboardData, MerchantProfile, RouteId, Shipment } from './types/logistics';
+import {
+  DashboardData,
+  MerchantProfile,
+  RouteId,
+  Shipment,
+  TenantBranding,
+} from './types/logistics';
 
 const EMPTY_MERCHANT: MerchantProfile = {
   storeName: 'حساب التاجر',
@@ -39,6 +49,15 @@ export default function App() {
   const [shipmentsHubScope, setShipmentsHubScope] = useState<'active' | 'returns'>('active');
 
   const [isDarkMode, setIsDarkMode] = useState(true);
+  const [activeTenantSlug, setActiveTenantSlug] = useState<string>(() => {
+    const urlSlug = syncTenantSlugFromUrl();
+    return urlSlug || getStoredTenantSlug();
+  });
+  const [tenantBranding, setTenantBranding] = useState<TenantBranding | null>(() =>
+    getStoredTenantBranding(syncTenantSlugFromUrl() || getStoredTenantSlug())
+  );
+  const isInitialBrandingMountRef = useRef(true);
+
   const [merchant, setMerchant] = useState<MerchantProfile>(
     () => getStoredMerchant() || EMPTY_MERCHANT
   );
@@ -55,9 +74,91 @@ export default function App() {
     setToastMessage(msg);
   }, []);
 
-  useEffect(() => {
-    syncTenantSlugFromUrl();
+  const handleTenantSlugChange = useCallback((slug: string) => {
+    setActiveTenantSlug(slug);
   }, []);
+
+  // Fetch and cache dynamic tenant branding on boot (?c=CODE) and when slug changes
+  useEffect(() => {
+    const cleanSlug = activeTenantSlug.trim();
+    const isInitial = isInitialBrandingMountRef.current;
+    isInitialBrandingMountRef.current = false;
+
+    if (!cleanSlug) {
+      setTenantBranding(null);
+      return;
+    }
+
+    const cached = getStoredTenantBranding(cleanSlug);
+    setTenantBranding(cached);
+
+    const controller = new AbortController();
+    let mounted = true;
+    const delayMs = isInitial ? 0 : 350;
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const fresh = await fetchTenantBranding(cleanSlug, controller.signal);
+        if (mounted && fresh) {
+          setTenantBranding(fresh);
+        }
+      } catch {
+        // Keep cached branding or fallback gracefully
+      }
+    }, delayMs);
+
+    return () => {
+      mounted = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeTenantSlug]);
+
+  // Dynamically sync document.title, PWA manifest, and apple-touch-icon for active tenant
+  useEffect(() => {
+    const cleanSlug = (tenantBranding?.slug || activeTenantSlug).trim();
+    const baseUrl = import.meta.env.BASE_URL.endsWith('/')
+      ? import.meta.env.BASE_URL
+      : `${import.meta.env.BASE_URL}/`;
+
+    const nextTitle = tenantBranding?.name
+      ? `${tenantBranding.name} — بوابة التاجر`
+      : 'WebStack Client — منصة الإرسال اللوجستية';
+    document.title = nextTitle;
+
+    const ogTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]');
+    if (ogTitle) {
+      ogTitle.content = nextTitle;
+    }
+
+    const appleTitle = document.querySelector<HTMLMetaElement>(
+      'meta[name="apple-mobile-web-app-title"]'
+    );
+    if (appleTitle) {
+      appleTitle.content = tenantBranding?.appName || tenantBranding?.name || 'WebStack';
+    }
+
+    const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    if (manifestLink) {
+      manifestLink.href = getTenantManifestUrl(cleanSlug);
+    }
+
+    const appleTouchIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    if (appleTouchIcon) {
+      appleTouchIcon.href = tenantBranding?.logoUrl || `${baseUrl}apple-touch-icon.png`;
+    }
+
+    const faviconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (faviconLink) {
+      if (tenantBranding?.logoUrl) {
+        faviconLink.href = tenantBranding.logoUrl;
+        faviconLink.removeAttribute('type');
+      } else {
+        faviconLink.href = `${baseUrl}icon.svg`;
+        faviconLink.type = 'image/svg+xml';
+      }
+    }
+  }, [tenantBranding, activeTenantSlug]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -101,6 +202,14 @@ export default function App() {
       }
       if (profRes.status === 'fulfilled') {
         setMerchant(profRes.value);
+        const resolvedSlug = profRes.value.tenantSlug || getStoredTenantSlug();
+        if (resolvedSlug) {
+          setActiveTenantSlug((prev) => (prev === resolvedSlug ? prev : resolvedSlug));
+          const updatedBranding = getStoredTenantBranding(resolvedSlug);
+          if (updatedBranding) {
+            setTenantBranding(updatedBranding);
+          }
+        }
       }
     } finally {
       setDashboardLoading(false);
@@ -161,8 +270,18 @@ export default function App() {
     return (
       <>
         <LoginScreen
+          branding={tenantBranding}
+          onTenantSlugChange={handleTenantSlugChange}
           onLoginSuccess={(loggedInMerchant) => {
             setMerchant(loggedInMerchant);
+            const resolvedSlug = loggedInMerchant.tenantSlug || getStoredTenantSlug();
+            if (resolvedSlug) {
+              setActiveTenantSlug(resolvedSlug);
+              const cachedBranding = getStoredTenantBranding(resolvedSlug);
+              if (cachedBranding) {
+                setTenantBranding(cachedBranding);
+              }
+            }
             setActiveRoute('merchant-dashboard');
             void loadDashboardAndProfile();
           }}
@@ -186,6 +305,8 @@ export default function App() {
     return (
       <>
         <RegisterScreen
+          branding={tenantBranding}
+          onTenantSlugChange={handleTenantSlugChange}
           onGoToLogin={() => {
             setActiveRoute('merchant-login');
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -211,6 +332,7 @@ export default function App() {
         <LiveTrackingScreen
           shipmentId={selectedShipmentId}
           initialShipment={selectedShipment}
+          branding={tenantBranding}
           currencySymbol={activeCurrency}
           onBack={() => setActiveRoute(previousRoute)}
           onCopyAwb={handleCopyAwb}
@@ -236,6 +358,7 @@ export default function App() {
       activeRoute={activeRoute}
       onNavigate={navigateTo}
       merchant={merchant}
+      branding={tenantBranding}
       onRefresh={() => void loadDashboardAndProfile()}
       toastMessage={toastMessage}
     >
@@ -296,6 +419,7 @@ export default function App() {
       {activeRoute === 'merchant-wallet-account' && (
         <WalletAccountScreen
           merchant={merchant}
+          branding={tenantBranding}
           isDarkMode={isDarkMode}
           onToggleTheme={handleToggleTheme}
           onMerchantLoaded={handleMerchantLoaded}

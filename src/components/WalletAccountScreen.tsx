@@ -27,6 +27,8 @@ import {
   fetchInvoices,
   fetchProfile,
   getStoredCurrencySymbol,
+  getStoredTenantBranding,
+  getStoredTenantSlug,
   logoutMerchant,
 } from '../services/api';
 import {
@@ -35,6 +37,7 @@ import {
   InvoiceSummary,
   MerchantProfile,
   RouteId,
+  TenantBranding,
 } from '../types/logistics';
 import { AnimatedAvatar } from './AnimatedAvatar';
 import { usePWAInstall } from '../hooks/usePWAInstall';
@@ -42,6 +45,7 @@ import { PWAInstallRow } from './PWAComponents';
 
 interface WalletAccountScreenProps {
   merchant: MerchantProfile;
+  branding?: TenantBranding | null;
   isDarkMode: boolean;
   onToggleTheme: () => void;
   onMerchantLoaded: (profile: MerchantProfile) => void;
@@ -52,6 +56,7 @@ interface WalletAccountScreenProps {
 
 export const WalletAccountScreen: React.FC<WalletAccountScreenProps> = ({
   merchant,
+  branding,
   isDarkMode,
   onToggleTheme,
   onMerchantLoaded,
@@ -59,6 +64,9 @@ export const WalletAccountScreen: React.FC<WalletAccountScreenProps> = ({
   onShowToast,
 }) => {
   const { isInstalled } = usePWAInstall();
+  const activeSlug = (merchant.tenantSlug || getStoredTenantSlug()).trim();
+  const activeBranding = branding ?? getStoredTenantBranding(activeSlug);
+  const brandName = activeBranding?.name || merchant.companyName || 'WebStack Client';
   const [finance, setFinance] = useState<FinanceResponse | null>(null);
   const [invoices, setInvoices] = useState<InvoiceSummary[]>([]);
   const [profile, setProfile] = useState<MerchantProfile>(merchant);
@@ -490,12 +498,16 @@ export const WalletAccountScreen: React.FC<WalletAccountScreenProps> = ({
               </div>
 
               {/* PWA Install Row */}
-              <PWAInstallRow />
+              <PWAInstallRow appName={brandName} />
 
               {/* Mobile APK & iOS Download Page Link (visible in browser) */}
               {!isInstalled && (
                 <a
-                  href="./download.html"
+                  href={
+                    activeSlug
+                      ? `./download.html?c=${encodeURIComponent(activeSlug)}`
+                      : './download.html'
+                  }
                   className="w-full p-3.5 flex items-center justify-between text-right hover:bg-surface-container-high transition-colors"
                 >
                   <div className="flex items-center gap-3">
@@ -550,7 +562,7 @@ export const WalletAccountScreen: React.FC<WalletAccountScreenProps> = ({
               <Server className="w-6 h-6" />
             </div>
             <div className="flex flex-col text-right">
-              <span className="text-xs font-bold text-on-surface">WebStack Client متصل بالخادم</span>
+              <span className="text-xs font-bold text-on-surface">{brandName} متصل بالخادم</span>
               <span className="text-[11px] text-on-surface-variant mt-0.5 leading-relaxed">
                 مزامنة مباشرة مع بوابة العمليات وإصدار بوالص الشحن وفواتير التسوية.
               </span>

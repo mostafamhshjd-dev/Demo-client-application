@@ -7,14 +7,16 @@ import {
   ApiError,
   fetchShipmentDetails,
   getStoredMerchant,
+  getStoredTenantBranding,
 } from '../services/api';
-import { MerchantProfile, Shipment } from '../types/logistics';
+import { MerchantProfile, Shipment, TenantBranding } from '../types/logistics';
 import { SafeImage } from './SafeImage';
 
 interface WaybillPrintModalProps {
   shipmentId: string;
   fallbackShipment?: Partial<Shipment> | null;
   merchant?: MerchantProfile | null;
+  branding?: TenantBranding | null;
   currencySymbol?: string;
   onClose: () => void;
 }
@@ -49,6 +51,7 @@ export const WaybillPrintModal: React.FC<WaybillPrintModalProps> = ({
   shipmentId,
   fallbackShipment,
   merchant,
+  branding,
   onClose,
 }) => {
   const [shipment, setShipment] = useState<Partial<Shipment> | null>(
@@ -61,6 +64,11 @@ export const WaybillPrintModal: React.FC<WaybillPrintModalProps> = ({
   const activeMerchant = useMemo(
     () => merchant || getStoredMerchant(),
     [merchant]
+  );
+
+  const activeBranding = useMemo(
+    () => branding || getStoredTenantBranding(activeMerchant?.tenantSlug),
+    [branding, activeMerchant?.tenantSlug]
   );
 
   useEffect(() => {
@@ -166,7 +174,16 @@ export const WaybillPrintModal: React.FC<WaybillPrintModalProps> = ({
   const merchantCode = shipment?.merchantCode || activeMerchant?.code || '—';
   const branchName =
     shipment?.branchName || activeMerchant?.branchName || 'الفرع الرئيسي';
-  const companyName = shipment?.companyName || 'WebStack';
+  const companyName =
+    shipment?.companyName ||
+    activeBranding?.name ||
+    activeMerchant?.companyName ||
+    'WebStack';
+  const companyLogo =
+    shipment?.companyLogoUrl ||
+    activeBranding?.logoUrl ||
+    activeMerchant?.companyLogoUrl ||
+    ASSETS.webstackLogo;
   const senderName =
     shipment?.merchantName || activeMerchant?.storeName || 'حساب التاجر';
   const senderPhone = shipment?.merchantPhone || activeMerchant?.phone || '—';
@@ -253,7 +270,8 @@ export const WaybillPrintModal: React.FC<WaybillPrintModalProps> = ({
                 <div className="flex flex-col items-center justify-center text-center min-w-[54px] sm:min-w-[78px]">
                   <div className="w-9 h-9 sm:w-12 sm:h-12 flex items-center justify-center">
                     <SafeImage
-                      src={ASSETS.webstackLogo}
+                      src={companyLogo}
+                      fallbackSrc={ASSETS.webstackLogo}
                       alt={companyName}
                       className="w-full h-full object-contain"
                       fallbackIcon="local_shipping"
