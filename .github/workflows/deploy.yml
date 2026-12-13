@@ -59,19 +59,40 @@ jobs:
           VITE_BASE_PATH: '/client-app/'
         run: |
           npm run build
+          echo "=== dist/index.html ==="
+          cat dist/index.html
+          echo "=== dist/ and dist/assets/ ==="
           ls -la dist/ dist/assets/
-          if ! grep -qE '(src|href)="(/client-app|\.)/assets/' dist/index.html; then
-            echo "ERROR: dist/index.html does not reference /client-app/assets/ or ./assets/"
-            cat dist/index.html
-            exit 1
-          fi
-          if grep -qE '(src|href)="/(assets|src)/' dist/index.html; then
-            echo "ERROR: dist/index.html contains root /assets/ or /src/ reference"
-            cat dist/index.html
-            exit 1
-          fi
 
-      - name: Upload ./dist/ to /client-app/ via LFTP
+          node -e '
+            const fs = require("fs");
+            const html = fs.readFileSync("dist/index.html", "utf8");
+            if (/(src|href)="\/(assets|src)\//.test(html)) {
+              console.error("ERROR: dist/index.html contains root /assets/ or /src/ reference");
+              process.exit(1);
+            }
+            const jsMatch = html.match(/src="(?:\/client-app|\.)\/assets\/([^"]+\.js)"/);
+            const cssMatch = html.match(/href="(?:\/client-app|\.)\/assets\/([^"]+\.css)"/);
+            if (!jsMatch || !cssMatch) {
+              console.error("ERROR: Could not locate /client-app/assets/*.js or *.css in dist/index.html");
+              process.exit(1);
+            }
+            const jsFile = jsMatch[1];
+            const cssFile = cssMatch[1];
+            if (!fs.existsSync(`dist/assets/${jsFile}`) || !fs.existsSync(`dist/assets/${cssFile}`)) {
+              console.error(`ERROR: Built asset missing locally: ${jsFile} or ${cssFile}`);
+              process.exit(1);
+            }
+            if (!fs.existsSync("public/.htaccess")) {
+              console.error("ERROR: public/.htaccess is missing");
+              process.exit(1);
+            }
+            fs.appendFileSync(process.env.GITHUB_ENV, `EXPECTED_JS_FILE=${jsFile}\n`);
+            fs.appendFileSync(process.env.GITHUB_ENV, `EXPECTED_CSS_FILE=${cssFile}\n`);
+            console.log(`Verified local build assets: JS=${jsFile}, CSS=${cssFile}`);
+          '
+
+      - name: Upload ./dist/ and .htaccess to /client-app/ via LFTP
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
@@ -108,6 +129,8 @@ jobs:
 
           ROOT_LIST=$(lftp -f /tmp/lftp-list.cmd | tr -d '\r')
           rm -f /tmp/lftp-list.cmd
+          echo "FTP root entries:"
+          echo "$ROOT_LIST"
 
           TARGET=""
           for ENTRY in $ROOT_LIST; do
@@ -173,8 +196,9 @@ jobs:
             const user = (process.env.FTP_USERNAME || "").trim();
             const pass = process.env.FTP_PASSWORD || "";
             const destDir = process.env.DEST_DIR;
+            const jsFile = process.env.EXPECTED_JS_FILE;
+            const cssFile = process.env.EXPECTED_CSS_FILE;
             const script = [
-              "set cmd:fail-exit no",
               "set ftp:ssl-allow no",
               "set ssl:verify-certificate no",
               "set ftp:passive-mode yes",
@@ -183,11 +207,20 @@ jobs:
               "set net:timeout 25",
               "set net:max-retries 3",
               "set net:reconnect-interval-base 5",
+              "set cmd:fail-exit no",
               `open ${JSON.stringify(server)}`,
               `user ${JSON.stringify(user)} ${JSON.stringify(pass)}`,
               `mkdir -p ${JSON.stringify(destDir)}`,
               `mkdir -p ${JSON.stringify(destDir + "assets/")}`,
+              `cd ${JSON.stringify(destDir + "assets/")}`,
+              "glob rm -f *.js",
+              "glob rm -f *.css",
               `mirror -R --verbose=1 --no-perms --no-umask --ignore-time --parallel=1 ./dist/ ${JSON.stringify(destDir)}`,
+              "set cmd:fail-exit yes",
+              `put -O ${JSON.stringify(destDir)} ./dist/index.html`,
+              `put -O ${JSON.stringify(destDir)} ./public/.htaccess`,
+              `put -O ${JSON.stringify(destDir + "assets/")} ${JSON.stringify("./dist/assets/" + jsFile)}`,
+              `put -O ${JSON.stringify(destDir + "assets/")} ${JSON.stringify("./dist/assets/" + cssFile)}`,
             ].join("\n") + "\n";
             fs.writeFileSync("/tmp/lftp-upload.cmd", script, { mode: 0o600 });
           '
@@ -195,14 +228,14 @@ jobs:
           lftp -f /tmp/lftp-upload.cmd
           rm -f /tmp/lftp-upload.cmd
 
-      - name: Verify uploaded files on FTP via lftp ls
+      - name: Verify exact index.html, .htaccess, JS & CSS files on FTP via lftp ls
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
         run: |
           DEST_DIR="${FTP_DEST_DIR:-/htdocs/client-app/}"
-          echo "Verifying remote files in ${DEST_DIR}"
+          echo "Verifying remote files in ${DEST_DIR} (JS=${EXPECTED_JS_FILE}, CSS=${EXPECTED_CSS_FILE})"
 
           DEST_DIR="$DEST_DIR" node -e '
             const fs = require("fs");
@@ -211,7 +244,7 @@ jobs:
             const pass = process.env.FTP_PASSWORD || "";
             const destDir = process.env.DEST_DIR;
             const script = [
-              "set cmd:fail-exit no",
+              "set cmd:fail-exit yes",
               "set ftp:ssl-allow no",
               "set ssl:verify-certificate no",
               "set ftp:passive-mode yes",
@@ -234,18 +267,23 @@ jobs:
           rm -f /tmp/lftp-verify.cmd
           echo "$FTP_VERIFY_LOG"
 
-          if ! echo "$FTP_VERIFY_LOG" | grep -q "index\.html"; then
+          if ! echo "$FTP_VERIFY_LOG" | grep -qF "index.html"; then
             echo "ERROR: index.html missing on FTP inside ${DEST_DIR}"
             exit 1
           fi
-          if ! echo "$FTP_VERIFY_LOG" | grep -qE "index-.*\.js"; then
-            echo "ERROR: assets/*.js missing on FTP inside ${DEST_DIR}assets/"
+          if ! echo "$FTP_VERIFY_LOG" | grep -qF ".htaccess"; then
+            echo "ERROR: .htaccess missing on FTP inside ${DEST_DIR}"
             exit 1
           fi
-          if ! echo "$FTP_VERIFY_LOG" | grep -qE "index-.*\.css"; then
-            echo "ERROR: assets/*.css missing on FTP inside ${DEST_DIR}assets/"
+          if ! echo "$FTP_VERIFY_LOG" | grep -qF "${EXPECTED_JS_FILE}"; then
+            echo "ERROR: Exact JS bundle ${EXPECTED_JS_FILE} missing on FTP inside ${DEST_DIR}assets/"
             exit 1
           fi
+          if ! echo "$FTP_VERIFY_LOG" | grep -qF "${EXPECTED_CSS_FILE}"; then
+            echo "ERROR: Exact CSS bundle ${EXPECTED_CSS_FILE} missing on FTP inside ${DEST_DIR}assets/"
+            exit 1
+          fi
+          echo "Verified all exact files on FTP: index.html, .htaccess, ${EXPECTED_JS_FILE}, ${EXPECTED_CSS_FILE}"
 
       - name: Upload ./dist/ artifact (web-dist-client-app)
         if: always()

@@ -1,14 +1,22 @@
+<IfModule mod_mime.c>
+  AddType application/javascript .js .mjs
+  AddType text/css .css
+  AddType application/json .json
+  AddType application/manifest+json .webmanifest
+  AddType image/svg+xml .svg
+</IfModule>
+
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /client-app/
 
-  # Pass existing files and directories (including assets/*.js and assets/*.css) directly
+  # Never rewrite requests under assets/ to index.html
+  RewriteRule ^assets/ - [L]
+
+  # Pass existing files and directories directly
   RewriteCond %{REQUEST_FILENAME} -f [OR]
   RewriteCond %{REQUEST_FILENAME} -d
   RewriteRule ^ - [L]
-
-  # Never rewrite static assets requests to index.html
-  RewriteRule ^assets/ - [L]
 
   # SPA fallback for client routes
   RewriteRule ^ index.html [L]
