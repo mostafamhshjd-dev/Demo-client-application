@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+
+<html class="dark" dir="rtl" lang="ar"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"/><meta content="mobile_tab" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;family=Tajawal:wght@400;500;700;800&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{width:100vw;margin:0;padding:0;background-color:#0b1326;color:#dae2fd;font-family:'Tajawal','Geist',sans-serif;}body{overscroll-behavior:none;}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { colors: { "inverse-on-surface": "#283044", "secondary": "#4edea3", "surface": "#0b1326", "outline-variant": "#45464d", "on-tertiary-fixed": "#2a1700", "background": "#0b1326", "surface-container-highest": "#2d3449", "on-tertiary-fixed-variant": "#653e00", "on-secondary-fixed-variant": "#005236", "on-tertiary": "#472a00", "surface-dim": "#0b1326", "tertiary": "#ffb95f", "inverse-surface": "#dae2fd", "secondary-container": "#00a572", "on-secondary-fixed": "#002113", "tertiary-fixed": "#ffddb8", "surface-container-lowest": "#060e20", "on-error": "#690005", "surface-container-high": "#222a3d", "on-surface-variant": "#c6c6cd", "on-surface": "#dae2fd", "outline": "#909097", "error-container": "#93000a", "inverse-primary": "#0053db", "surface-variant": "#2d3449", "on-primary-fixed": "#00174b", "secondary-fixed": "#6ffbbe", "tertiary-fixed-dim": "#ffb95f", "error": "#ffb4ab", "secondary-fixed-dim": "#4edea3", "on-secondary-container": "#00311f", "on-primary": "#002a78", "surface-container-low": "#131b2e", "on-primary-container": "#4278ff", "surface-tint": "#b4c5ff", "primary": "#b4c5ff", "surface-container": "#171f33", "on-tertiary-container": "#b47300", "on-secondary": "#003824", "primary-container": "#001442", "on-error-container": "#ffdad6", "surface-bright": "#31394d", "primary-fixed-dim": "#b4c5ff", "on-background": "#dae2fd", "primary-fixed": "#dbe1ff", "tertiary-container": "#251400", "on-primary-fixed-variant": "#003ea8" }, borderRadius: { "DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem" }, spacing: { "space-xs": "0.25rem", "margin": "1rem", "gutter": "1rem", "space-md": "0.75rem", "space-sm": "0.5rem", "space-lg": "1rem", "space-xl": "1.5rem" }, fontFamily: { "telemetry-num": ["Space Grotesk"], "headline-md": ["Space Grotesk"], "headline-xl-mobile": ["Space Grotesk"], "body-md": ["Geist"], "body-sm": ["Geist"], "label-lg": ["Space Grotesk"], "headline-lg": ["Space Grotesk"], "label-md": ["Space Grotesk"], "headline-sm": ["Space Grotesk"], "headline-xl": ["Space Grotesk"], "label-sm": ["Space Grotesk"], "body-lg": ["Geist"] }, fontSize: { "telemetry-num": ["18px", { "lineHeight": "22px", "letterSpacing": "-0.01em", "fontWeight": "700" }], "headline-md": ["20px", { "lineHeight": "28px", "fontWeight": "600" }], "headline-xl-mobile": ["26px", { "lineHeight": "34px", "letterSpacing": "-0.01em", "fontWeight": "700" }], "body-md": ["14px", { "lineHeight": "20px", "fontWeight": "400" }], "body-sm": ["12px", { "lineHeight": "18px", "fontWeight": "400" }], "label-lg": ["14px", { "lineHeight": "18px", "letterSpacing": "0.02em", "fontWeight": "600" }], "headline-lg": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.01em", "fontWeight": "700" }], "label-md": ["12px", { "lineHeight": "16px", "letterSpacing": "0.03em", "fontWeight": "600" }], "headline-sm": ["16px", { "lineHeight": "24px", "fontWeight": "600" }], "headline-xl": ["32px", { "lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "700" }], "label-sm": ["10px", { "lineHeight": "14px", "letterSpacing": "0.05em", "fontWeight": "700" }], "body-lg": ["16px", { "lineHeight": "24px", "fontWeight": "400" }] } } } };</script><style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head><body class="bg-surface text-on-surface antialiased min-h-screen flex flex-col selection:bg-primary-container selection:text-primary"><header class="fixed top-0 w-full z-50 pt-safe bg-surface/85 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.25)]"><div class="h-16 px-margin flex items-center justify-between"><div class="flex items-center gap-space-md"><div class="relative flex items-center justify-center"><img alt="Profile" class="w-8 h-8 rounded-full object-cover ring-1 ring-secondary/40" src="https://lh3.googleusercontent.com/aida/ALJJyrAYIlE1Jo9EbCTwbrTpjX3HMuq1XXJSv1QuPdPCFLrmfjZknMilBbJWOTzD5GkDon-T9LFidhyaJIDdtdF6qB5lw2zuYvYJWOeIkHqDVdth3mcV5OHQX2rqnf_uJoZgAEdQmzxSorU-ryJTukY7QFqiJo1z96ggP5d_fFY5R9THIvEEPLWD-ATQlLEDeCM_T-jLT9hDEXEOkCKe2WJhaKioZmCpFBQEGTdW129h_shF"/><span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-secondary rounded-full ring-2 ring-surface"></span></div><div class="flex flex-col text-right"><div class="flex items-center gap-1.5"><span class="font-headline-sm text-headline-sm text-on-surface">منصة الإرسال</span><span class="px-1.5 py-0.5 rounded-full bg-secondary/10 text-secondary font-label-sm text-label-sm border border-secondary/20">متصل</span></div><span class="font-label-sm text-label-sm text-on-surface-variant font-telemetry-num tracking-wide">مركز تحكم التاجر</span></div></div><div class="flex items-center gap-space-xs"><button aria-label="التنبيهات والإشعارات" class="relative w-11 h-11 flex items-center justify-center rounded-xl bg-surface-container hover:bg-surface-container-high text-on-surface transition-colors" type="button"><span class="material-symbols-outlined text-[20px]">notifications</span><span class="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-tertiary"></span></button></div></div></header><main class="flex-1 flex flex-col relative w-full px-margin pt-16 pb-28 bg-surface"><div class="flex flex-col w-full gap-space-md">
+<!-- Dynamic Operational Telemetry Ticker -->
+<div class="flex items-center justify-between bg-surface-container-low px-space-md py-space-xs rounded-xl shadow-sm">
+<div class="flex items-center gap-space-xs">
+<span class="relative flex h-2 w-2">
+<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-secondary opacity-75"></span>
+<span class="relative inline-flex rounded-full h-2 w-2 bg-secondary"></span>
+</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant font-telemetry-num">معدل الإنجاز اليومي: 94.2%</span>
+</div>
+<div class="flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-[15px] text-tertiary">sync</span>
+<span class="font-label-sm text-label-sm text-tertiary font-telemetry-num">تحديث آني</span>
+</div>
+</div>
+<!-- Smart Search & Quick Barcode Scanner Input Bar -->
+<div class="flex items-center gap-space-xs">
+<div class="relative flex-1">
+<div class="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none text-on-surface-variant">
+<span class="material-symbols-outlined text-[20px]">search</span>
+</div>
+<input class="w-full h-11 bg-surface-container-low text-on-surface placeholder:text-outline text-right pr-9 pl-12 rounded-xl focus:outline-none focus:bg-surface-container focus:text-primary transition-colors text-[13px] font-body-md" id="shipment-search-input" placeholder="ابحث برقم البوليصة، اسم المستلم، أو الجوال..." type="search"/>
+<!-- Scan Barcode Button pinned inside input -->
+<button aria-label="مسح الباركود السريع" class="absolute inset-y-1 left-1 px-2.5 flex items-center justify-center rounded-lg bg-surface-container hover:bg-surface-container-high text-primary hover:text-secondary transition-all active:scale-95" id="scan-trigger-btn" type="button">
+<span class="material-symbols-outlined text-[20px]">qr_code_scanner</span>
+</button>
+</div>
+<button aria-label="تصفية متقدمة" class="w-11 h-11 flex-shrink-0 flex items-center justify-center rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface-variant hover:text-on-surface active:scale-95 transition-all" type="button">
+<span class="material-symbols-outlined text-[20px]">tune</span>
+</button>
+</div>
+<!-- Horizontal Scrollable Metric Pills -->
+<div class="flex items-center gap-space-xs overflow-x-auto no-scrollbar py-0.5" id="status-chips-bar">
+<button class="chip-btn flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-secondary-container text-on-secondary-container font-label-md text-label-md shadow-sm transition-all" data-filter="all" type="button">
+<span>الكل</span>
+<span class="bg-surface/20 px-1.5 py-0.5 rounded-full font-telemetry-num text-[11px]">1,420</span>
+</button>
+<button class="chip-btn flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low text-on-surface-variant hover:text-on-surface font-label-md text-label-md transition-all" data-filter="pickup" type="button">
+<span>بانتظار البيك أب</span>
+<span class="bg-surface-container-high px-1.5 py-0.5 rounded-full font-telemetry-num text-[11px] text-primary">24</span>
+</button>
+<button class="chip-btn flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low text-on-surface-variant hover:text-on-surface font-label-md text-label-md transition-all" data-filter="transit" type="button">
+<span>قيد التوصيل</span>
+<span class="bg-surface-container-high px-1.5 py-0.5 rounded-full font-telemetry-num text-[11px] text-tertiary">62</span>
+</button>
+<button class="chip-btn flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low text-on-surface-variant hover:text-on-surface font-label-md text-label-md transition-all" data-filter="delivered" type="button">
+<span>تم التسليم</span>
+<span class="bg-surface-container-high px-1.5 py-0.5 rounded-full font-telemetry-num text-[11px] text-secondary">1,290</span>
+</button>
+<button class="chip-btn flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low text-on-surface-variant hover:text-on-surface font-label-md text-label-md transition-all" data-filter="returns" type="button">
+<span>المرتجعات والمؤجلة</span>
+<span class="bg-surface-container-high px-1.5 py-0.5 rounded-full font-telemetry-num text-[11px] text-error">44</span>
+</button>
+</div>
+<!-- Primary Sub-Tabs Matrix -->
+<div class="grid grid-cols-2 p-1 bg-surface-container-lowest rounded-xl shadow-inner">
+<button class="flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-surface-container-high text-on-surface font-label-md text-label-md shadow-sm transition-all" id="tab-active-orders" onclick="switchSection('active')" type="button">
+<span class="material-symbols-outlined text-[18px] text-secondary">local_shipping</span>
+<span>الشحنات الحالية</span>
+<span class="px-1.5 py-0.2 rounded-full bg-surface-container-highest text-secondary text-[11px] font-telemetry-num font-semibold">86</span>
+</button>
+<button class="flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-on-surface-variant hover:text-on-surface font-label-md text-label-md transition-all" id="tab-returned-orders" onclick="switchSection('returns')" type="button">
+<span class="material-symbols-outlined text-[18px]">assignment_return</span>
+<span>سجل المرتجعات</span>
+<span class="px-1.5 py-0.2 rounded-full bg-surface-container-low text-error text-[11px] font-telemetry-num">44</span>
+</button>
+</div>
+<!-- Tactical Visual Alert / Batch Action Micro-Banner -->
+<div class="flex items-center justify-between p-space-sm bg-gradient-to-r from-primary-container via-surface-container-low to-surface-container-low rounded-xl shadow-sm">
+<div class="flex items-center gap-space-xs">
+<div class="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
+<span class="material-symbols-outlined text-[18px]">verified</span>
+</div>
+<div class="flex flex-col">
+<span class="font-headline-sm text-headline-sm text-on-surface leading-tight">مزامنة أسطول التوصيل</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">جميع السائقين في نطاق الرياض يعملون بالخوارزمية الذكية</span>
+</div>
+</div>
+<button class="px-2.5 py-1 rounded-lg bg-primary-container hover:bg-surface-container-high text-primary font-label-sm text-label-sm active:scale-95 transition-all" type="button">
+      الخريطة
+    </button>
+</div>
+<!-- Shipments Feed Container -->
+<div class="flex flex-col gap-space-md w-full" id="shipment-cards-stream">
+<!-- Card 1: In-Transit (قيد التوصيل) -->
+<article class="relative flex flex-col bg-surface-container-low rounded-xl p-space-md shadow-md overflow-hidden transition-all hover:bg-surface-container">
+<!-- Status side accent indicator (Amber) -->
+<div class="absolute right-0 top-0 bottom-0 w-1 bg-tertiary"></div>
+<!-- Card Header -->
+<div class="flex items-center justify-between gap-2 pb-space-sm">
+<div class="flex items-center gap-2">
+<span class="px-2 py-0.5 rounded-full bg-tertiary-container text-tertiary font-label-sm text-label-sm flex items-center gap-1 font-headline-sm">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary animate-pulse"></span>
+            قيد التوصيل مع المندوب - أبو فهد
+          </span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="font-telemetry-num text-label-md text-primary tracking-wider" dir="ltr">AWB-7839210</span>
+<button class="text-on-surface-variant hover:text-primary transition-colors flex items-center justify-center p-1 rounded" onclick="copyAWB('AWB-7839210')" title="نسخ رقم البوليصة" type="button">
+<span class="material-symbols-outlined text-[16px]">content_copy</span>
+</button>
+</div>
+</div>
+<!-- Card Body Content Grid -->
+<div class="flex flex-col gap-2 py-space-xs bg-surface-container-lowest/60 rounded-lg p-2.5">
+<div class="flex items-start justify-between">
+<div class="flex items-center gap-2">
+<div class="w-7 h-7 rounded-full bg-surface-container-high flex items-center justify-center text-on-surface">
+<span class="material-symbols-outlined text-[16px]">person</span>
+</div>
+<div class="flex flex-col">
+<span class="font-headline-sm text-headline-sm text-on-surface">سارة العبدالله</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">الرياض - حي النرجس</span>
+</div>
+</div>
+<!-- Financial Badge -->
+<div class="flex flex-col items-end">
+<div class="flex items-baseline gap-1">
+<span class="font-telemetry-num text-telemetry-num text-secondary">280</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">ر.س</span>
+</div>
+<span class="px-1.5 py-0.2 rounded bg-surface-container-high text-on-surface-variant text-[10px] font-label-sm">الدفع عند الاستلام (COD)</span>
+</div>
+</div>
+<div class="flex items-center justify-between pt-1 text-on-surface-variant font-body-sm text-body-sm">
+<div class="flex items-center gap-1 font-telemetry-num" dir="ltr">
+<span class="material-symbols-outlined text-[14px]">call</span>
+<span>+966 50 839 1912</span>
+</div>
+<div class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px] text-tertiary">schedule</span>
+<span>منذ 15 دقيقة</span>
+</div>
+</div>
+</div>
+<!-- Card Action Tiers -->
+<div class="flex items-center justify-between gap-space-xs pt-space-sm mt-0.5">
+<button class="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface font-label-md text-label-md transition-colors active:scale-95" type="button">
+<span class="material-symbols-outlined text-[18px] text-primary">visibility</span>
+<span>التفاصيل والتتبع الكامل</span>
+</button>
+<a class="flex items-center justify-center gap-1 py-2 px-3 rounded-lg bg-secondary/15 hover:bg-secondary/25 text-secondary font-label-md text-label-md transition-colors active:scale-95" href="tel:+966508391912">
+<span class="material-symbols-outlined text-[18px]">phone_in_talk</span>
+<span>اتصال بالمندوب</span>
+</a>
+</div>
+</article>
+<!-- Card 2: Delivered Successfully (تم التسليم) -->
+<article class="relative flex flex-col bg-surface-container-low rounded-xl p-space-md shadow-md overflow-hidden transition-all hover:bg-surface-container">
+<!-- Status side accent indicator (Emerald) -->
+<div class="absolute right-0 top-0 bottom-0 w-1 bg-secondary"></div>
+<!-- Card Header -->
+<div class="flex items-center justify-between gap-2 pb-space-sm">
+<div class="flex items-center gap-2">
+<span class="px-2 py-0.5 rounded-full bg-secondary-container/30 text-secondary font-label-sm text-label-sm flex items-center gap-1 font-headline-sm">
+<span class="material-symbols-outlined text-[14px]">check_circle</span>
+            تم التسليم بنجاح للعميل
+          </span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="font-telemetry-num text-label-md text-primary tracking-wider" dir="ltr">AWB-7839180</span>
+<button class="text-on-surface-variant hover:text-primary transition-colors flex items-center justify-center p-1 rounded" onclick="copyAWB('AWB-7839180')" title="نسخ رقم البوليصة" type="button">
+<span class="material-symbols-outlined text-[16px]">content_copy</span>
+</button>
+</div>
+</div>
+<!-- Card Body Content Grid -->
+<div class="flex flex-col gap-2 py-space-xs bg-surface-container-lowest/60 rounded-lg p-2.5">
+<div class="flex items-start justify-between">
+<div class="flex items-center gap-2">
+<div class="w-7 h-7 rounded-full bg-surface-container-high flex items-center justify-center text-on-surface">
+<span class="material-symbols-outlined text-[16px]">person</span>
+</div>
+<div class="flex flex-col">
+<span class="font-headline-sm text-headline-sm text-on-surface">عمر الشريف</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">جدة - حي الحمراء</span>
+</div>
+</div>
+<!-- Financial Badge -->
+<div class="flex flex-col items-end">
+<div class="flex items-baseline gap-1">
+<span class="font-telemetry-num text-telemetry-num text-secondary">410</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">ر.س</span>
+</div>
+<span class="px-1.5 py-0.2 rounded bg-secondary/15 text-secondary text-[10px] font-label-sm">تم إيداع الرصيد</span>
+</div>
+</div>
+<div class="flex items-center justify-between pt-1 text-on-surface-variant font-body-sm text-body-sm">
+<div class="flex items-center gap-1 font-telemetry-num text-secondary">
+<span class="material-symbols-outlined text-[14px]">verified_user</span>
+<span>استلام بالرمز السري (OTP)</span>
+</div>
+<div class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">event_available</span>
+<span>اليوم 02:45 م</span>
+</div>
+</div>
+</div>
+<!-- Card Action Tiers -->
+<div class="flex items-center justify-between gap-space-xs pt-space-sm mt-0.5">
+<button class="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface font-label-md text-label-md transition-colors active:scale-95" type="button">
+<span class="material-symbols-outlined text-[18px]">receipt_long</span>
+<span>إيصال الاستلام والمطابقة</span>
+</button>
+<button class="flex items-center justify-center p-2 rounded-lg bg-surface-container hover:bg-surface-bright text-on-surface-variant hover:text-on-surface transition-colors" title="مشاركة تفاصيل التوصيل" type="button">
+<span class="material-symbols-outlined text-[18px]">share</span>
+</button>
+</div>
+</article>
+<!-- Card 3: Returned / Exception (مرتجع - لم يرد العميل) -->
+<article class="relative flex flex-col bg-surface-container-low rounded-xl p-space-md shadow-md overflow-hidden transition-all hover:bg-surface-container">
+<!-- Status side accent indicator (Crimson Error) -->
+<div class="absolute right-0 top-0 bottom-0 w-1 bg-error"></div>
+<!-- Card Header -->
+<div class="flex items-center justify-between gap-2 pb-space-sm">
+<div class="flex items-center gap-2">
+<span class="px-2 py-0.5 rounded-full bg-error-container/40 text-error font-label-sm text-label-sm flex items-center gap-1 font-headline-sm">
+<span class="material-symbols-outlined text-[14px]">warning</span>
+            مرتجع - العميل لم يرد على الهاتف (المحاولة 2)
+          </span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="font-telemetry-num text-label-md text-primary tracking-wider" dir="ltr">AWB-7838902</span>
+<button class="text-on-surface-variant hover:text-primary transition-colors flex items-center justify-center p-1 rounded" onclick="copyAWB('AWB-7838902')" title="نسخ رقم البوليصة" type="button">
+<span class="material-symbols-outlined text-[16px]">content_copy</span>
+</button>
+</div>
+</div>
+<!-- Card Body Content Grid -->
+<div class="flex flex-col gap-2 py-space-xs bg-surface-container-lowest/60 rounded-lg p-2.5">
+<div class="flex items-start justify-between">
+<div class="flex items-center gap-2">
+<div class="w-7 h-7 rounded-full bg-error-container/30 flex items-center justify-center text-error">
+<span class="material-symbols-outlined text-[16px]">phone_missed</span>
+</div>
+<div class="flex flex-col">
+<span class="font-headline-sm text-headline-sm text-on-surface">هاني القحطاني</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">الدمام - حي الشاطئ</span>
+</div>
+</div>
+<!-- Financial Badge -->
+<div class="flex flex-col items-end">
+<div class="flex items-baseline gap-1">
+<span class="font-telemetry-num text-telemetry-num text-on-surface">195</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">ر.س</span>
+</div>
+<span class="px-1.5 py-0.2 rounded bg-error-container/30 text-error text-[10px] font-label-sm">رسوم ارجاع معلقة</span>
+</div>
+</div>
+<div class="flex items-center justify-between pt-1 text-on-surface-variant font-body-sm text-body-sm">
+<div class="flex items-center gap-1 text-error">
+<span class="material-symbols-outlined text-[14px]">history_toggle_off</span>
+<span>تنتهي صلاحية المحاولة خلال 6 ساعات</span>
+</div>
+<div class="flex items-center gap-1 font-telemetry-num">
+<span>2 من 3 محاولات</span>
+</div>
+</div>
+</div>
+<!-- Urgent Dispatch Recovery Actions -->
+<div class="grid grid-cols-2 gap-space-xs pt-space-sm mt-0.5">
+<button class="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg bg-primary hover:bg-primary-fixed text-on-primary font-label-md text-label-md transition-colors active:scale-95 shadow-sm" type="button">
+<span class="material-symbols-outlined text-[17px]">edit_calendar</span>
+<span>إعادة جدولة التسليم</span>
+</button>
+<button class="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg bg-surface-container-high hover:bg-error-container hover:text-error text-on-surface-variant font-label-md text-label-md transition-colors active:scale-95" type="button">
+<span class="material-symbols-outlined text-[17px]">warehouse</span>
+<span>تأكيد الاسترجاع للفرع</span>
+</button>
+</div>
+</article>
+<!-- Card 4: Returned Warehouse Confirmed (مستلم في مستودع المتجر) -->
+<article class="relative flex flex-col bg-surface-container-low rounded-xl p-space-md shadow-md overflow-hidden transition-all hover:bg-surface-container">
+<!-- Status side accent indicator (Neutral Variant Slate) -->
+<div class="absolute right-0 top-0 bottom-0 w-1 bg-outline-variant"></div>
+<!-- Card Header -->
+<div class="flex items-center justify-between gap-2 pb-space-sm">
+<div class="flex items-center gap-2">
+<span class="px-2 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-label-sm text-label-sm flex items-center gap-1 font-headline-sm">
+<span class="material-symbols-outlined text-[14px] text-secondary">inventory</span>
+            تم استلام المرتجع في مستودع المتجر
+          </span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="font-telemetry-num text-label-md text-primary tracking-wider" dir="ltr">AWB-7838841</span>
+<button class="text-on-surface-variant hover:text-primary transition-colors flex items-center justify-center p-1 rounded" onclick="copyAWB('AWB-7838841')" title="نسخ رقم البوليصة" type="button">
+<span class="material-symbols-outlined text-[16px]">content_copy</span>
+</button>
+</div>
+</div>
+<!-- Card Body Content Grid -->
+<div class="flex flex-col gap-2 py-space-xs bg-surface-container-lowest/60 rounded-lg p-2.5">
+<div class="flex items-start justify-between">
+<div class="flex items-center gap-2">
+<div class="w-7 h-7 rounded-full bg-surface-container-high flex items-center justify-center text-on-surface-variant">
+<span class="material-symbols-outlined text-[16px]">package_2</span>
+</div>
+<div class="flex flex-col">
+<span class="font-headline-sm text-headline-sm text-on-surface">مستودع السلي المركزي</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">الرف D-14 | فحص الجودة: سليم</span>
+</div>
+</div>
+<!-- Financial Badge -->
+<div class="flex flex-col items-end">
+<div class="flex items-baseline gap-1">
+<span class="font-telemetry-num text-telemetry-num text-on-surface-variant">0</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">ر.س</span>
+</div>
+<span class="px-1.5 py-0.2 rounded bg-surface-container-high text-on-surface-variant text-[10px] font-label-sm">تم عكس القيد المالي</span>
+</div>
+</div>
+<div class="flex items-center justify-between pt-1 text-on-surface-variant font-body-sm text-body-sm">
+<div class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px] text-secondary">fact_check</span>
+<span>مغلق ومطابق للمخزون</span>
+</div>
+<div class="flex items-center gap-1 font-telemetry-num">
+<span>أمس 08:30 م</span>
+</div>
+</div>
+</div>
+<!-- Card Action Tiers -->
+<div class="flex items-center justify-between gap-space-xs pt-space-sm mt-0.5">
+<button class="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface font-label-md text-label-md transition-colors active:scale-95" type="button">
+<span class="material-symbols-outlined text-[18px]">reorder</span>
+<span>عرض تقرير الفحص وإعادة الطرح</span>
+</button>
+</div>
+</article>
+</div>
+<!-- Operational Delight State & Floating Toast Alert Anchor -->
+<div class="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 translate-y-4 transition-all duration-300 flex items-center gap-2 px-4 py-2.5 rounded-full bg-inverse-surface text-inverse-on-surface shadow-xl" id="toast-copied">
+<span class="material-symbols-outlined text-[18px] text-secondary">done_all</span>
+<span class="font-label-md text-label-md" id="toast-text">تم نسخ رقم البوليصة بنجاح!</span>
+</div>
+</div>
+<script>
+  // Tactical RTL filter pill handling
+  const chipButtons = document.querySelectorAll('.chip-btn');
+  chipButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      chipButtons.forEach(b => {
+        b.classList.remove('bg-secondary-container', 'text-on-secondary-container');
+        b.classList.add('bg-surface-container-low', 'text-on-surface-variant');
+      });
+      btn.classList.add('bg-secondary-container', 'text-on-secondary-container');
+      btn.classList.remove('bg-surface-container-low', 'text-on-surface-variant');
+    });
+  });
+
+  // Switch between current shipments & returns archive
+  function switchSection(type) {
+    const tabActive = document.getElementById('tab-active-orders');
+    const tabReturns = document.getElementById('tab-returned-orders');
+    
+    if (type === 'active') {
+      tabActive.className = "flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-surface-container-high text-on-surface font-label-md text-label-md shadow-sm transition-all";
+      tabReturns.className = "flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-on-surface-variant hover:text-on-surface font-label-md text-label-md transition-all";
+    } else {
+      tabReturns.className = "flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-surface-container-high text-on-surface font-label-md text-label-md shadow-sm transition-all";
+      tabActive.className = "flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-on-surface-variant hover:text-on-surface font-label-md text-label-md transition-all";
+    }
+  }
+
+  // Copy AWB feedback toast
+  function copyAWB(awb) {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(awb);
+    }
+    const toast = document.getElementById('toast-copied');
+    const toastText = document.getElementById('toast-text');
+    toastText.innerText = "تم نسخ البوليصة: " + awb;
+    toast.classList.remove('opacity-0', 'translate-y-4');
+    toast.classList.add('opacity-100', 'translate-y-0');
+    
+    setTimeout(() => {
+      toast.classList.add('opacity-0', 'translate-y-4');
+      toast.classList.remove('opacity-100', 'translate-y-0');
+    }, 2200);
+  }
+
+  // Interactive Barcode Scan Action Feedback
+  const scanBtn = document.getElementById('scan-trigger-btn');
+  if (scanBtn) {
+    scanBtn.addEventListener('click', () => {
+      const searchInput = document.getElementById('shipment-search-input');
+      searchInput.value = "AWB-7839210";
+      copyAWB("AWB-7839210");
+      searchInput.focus();
+    });
+  }
+</script></main><nav class="fixed bottom-0 w-full z-50 pb-safe bg-surface-container-lowest/90 backdrop-blur-xl shadow-[0_-2px_16px_rgba(0,0,0,0.4)]" data-active-classes="text-secondary font-semibold"><div class="grid grid-cols-4 items-center h-16 px-space-sm"><a class="flex flex-col items-center justify-center min-w-[44px] min-h-[44px] py-1 text-on-surface-variant hover:text-on-surface transition-colors gap-0.5" data-path="merchant-dashboard" href="#"><span class="material-symbols-outlined text-[22px]">dashboard</span><span class="font-label-sm text-label-sm">الرئيسية</span></a><a aria-current="page" class="flex flex-col items-center justify-center min-w-[44px] min-h-[44px] py-1 transition-colors gap-0.5 text-secondary font-semibold" data-path="shipments-hub" href="#"><span class="material-symbols-outlined text-[22px]">inventory_2</span><span class="font-label-sm text-label-sm">الشحنات</span></a><a class="flex flex-col items-center justify-center min-w-[44px] min-h-[44px] py-1 text-on-surface-variant hover:text-on-surface transition-colors group relative -top-3.5" data-path="create-dispatch-order" href="#"><div class="w-12 h-12 rounded-full bg-secondary text-on-secondary flex items-center justify-center shadow-[0_0_16px_rgba(78,222,163,0.35)] active:scale-95 transition-transform"><span class="material-symbols-outlined text-[26px]">add</span></div><span class="font-label-sm text-label-sm text-secondary font-semibold mt-0.5">شحنة جديدة</span></a><a class="flex flex-col items-center justify-center min-w-[44px] min-h-[44px] py-1 text-on-surface-variant hover:text-on-surface transition-colors gap-0.5" data-path="merchant-wallet-account" href="#"><span class="material-symbols-outlined text-[22px]">account_balance_wallet</span><span class="font-label-sm text-label-sm">المالية</span></a></div></nav></body></html>

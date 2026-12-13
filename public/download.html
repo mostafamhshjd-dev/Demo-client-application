@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>تحميل تطبيق عميل WebStack</title>
+    <meta
+      name="description"
+      content="صفحة التحميل الرسمية لتطبيق عميل WebStack للأندرويد (APK) والآيفون (iOS)."
+    />
+    <meta name="theme-color" content="#0F172A" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Tajawal:wght@400;500;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg-canvas: #0f172a;
+        --bg-card: #162136;
+        --bg-inset: #0b1222;
+        --border-subtle: rgba(255, 255, 255, 0.08);
+        --text-primary: #f1f5f9;
+        --text-secondary: #94a3b8;
+        --emerald: #10b981;
+        --emerald-hover: #059669;
+        --emerald-soft: rgba(16, 185, 129, 0.14);
+        --emerald-text: #34d399;
+        --blue-soft: rgba(59, 130, 246, 0.14);
+        --blue-text: #93c5fd;
+        --amber-border: rgba(245, 158, 11, 0.35);
+        --amber-bg: rgba(245, 158, 11, 0.08);
+        --amber-text: #fbbf24;
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        min-height: 100vh;
+        background-color: var(--bg-canvas);
+        background-image:
+          radial-gradient(circle at 85% 10%, rgba(16, 185, 129, 0.09), transparent 38%),
+          radial-gradient(circle at 15% 85%, rgba(59, 130, 246, 0.08), transparent 42%);
+        color: var(--text-primary);
+        font-family: "Tajawal", system-ui, -apple-system, sans-serif;
+        line-height: 1.65;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 24px 16px 36px;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .container {
+        width: 100%;
+        max-width: 480px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+
+      .card {
+        background-color: var(--bg-card);
+        border: 1px solid var(--border-subtle);
+        border-radius: 22px;
+        padding: 26px 22px;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      }
+
+      .brand-header {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 12px;
+        margin-bottom: 22px;
+      }
+
+      .logo-box {
+        width: 84px;
+        height: 84px;
+        background-color: #ffffff;
+        border-radius: 20px;
+        padding: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
+      }
+
+      .logo-box img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        display: block;
+      }
+
+      .app-title {
+        font-size: 24px;
+        font-weight: 800;
+        color: var(--text-primary);
+        letter-spacing: -0.01em;
+      }
+
+      .version-label {
+        font-family: "Tajawal", "JetBrains Mono", sans-serif;
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--emerald-text);
+        background-color: var(--emerald-soft);
+        padding: 5px 14px;
+        border-radius: 10px;
+      }
+
+      .subtitle-desc {
+        font-size: 13px;
+        color: var(--text-secondary);
+        max-width: 360px;
+      }
+
+      .btn-apk {
+        width: 100%;
+        min-height: 54px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        background-color: var(--emerald);
+        color: #03261b;
+        font-family: inherit;
+        font-size: 16px;
+        font-weight: 800;
+        text-decoration: none;
+        border: none;
+        border-radius: 14px;
+        padding: 14px 20px;
+        cursor: pointer;
+        box-shadow: 0 10px 26px rgba(16, 185, 129, 0.28);
+        transition: background-color 0.2s ease, transform 0.15s ease;
+      }
+
+      .btn-apk:hover {
+        background-color: var(--emerald-hover);
+        color: #ffffff;
+      }
+
+      .btn-apk:active {
+        transform: scale(0.985);
+      }
+
+      .btn-apk svg {
+        width: 22px;
+        height: 22px;
+        flex-shrink: 0;
+      }
+
+      .btn-web {
+        margin-top: 10px;
+        width: 100%;
+        min-height: 46px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        background-color: var(--blue-soft);
+        color: var(--blue-text);
+        border: 1px solid rgba(59, 130, 246, 0.3);
+        border-radius: 14px;
+        font-family: inherit;
+        font-size: 14px;
+        font-weight: 700;
+        text-decoration: none;
+        padding: 10px 16px;
+        transition: background-color 0.2s ease, transform 0.15s ease;
+      }
+
+      .btn-web:hover {
+        background-color: rgba(59, 130, 246, 0.22);
+      }
+
+      .alert-box {
+        margin-top: 16px;
+        padding: 14px 15px;
+        border-radius: 14px;
+        border: 1px solid var(--amber-border);
+        background-color: var(--amber-bg);
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+      }
+
+      .alert-icon {
+        width: 20px;
+        height: 20px;
+        color: var(--amber-text);
+        flex-shrink: 0;
+        margin-top: 2px;
+      }
+
+      .alert-text {
+        font-size: 12.5px;
+        line-height: 1.7;
+        color: #f8fafc;
+      }
+
+      .alert-text strong {
+        color: var(--amber-text);
+        font-weight: 700;
+      }
+
+      .ios-header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+
+      .ios-icon-wrap {
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        background-color: var(--bg-inset);
+        border: 1px solid var(--border-subtle);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-primary);
+        flex-shrink: 0;
+      }
+
+      .ios-title {
+        font-size: 17px;
+        font-weight: 800;
+        color: var(--text-primary);
+      }
+
+      .ios-subtitle {
+        font-size: 12.5px;
+        color: var(--text-secondary);
+        margin-top: 2px;
+      }
+
+      .btn-ios {
+        width: 100%;
+        min-height: 48px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        background-color: transparent;
+        color: var(--emerald-text);
+        border: 1.5px solid var(--emerald);
+        border-radius: 14px;
+        font-family: inherit;
+        font-size: 15px;
+        font-weight: 700;
+        text-decoration: none;
+        padding: 12px 18px;
+        transition: background-color 0.2s ease, color 0.2s ease, transform 0.15s ease;
+      }
+
+      .btn-ios:hover {
+        background-color: var(--emerald-soft);
+      }
+
+      .btn-ios:active {
+        transform: scale(0.985);
+      }
+
+      .safari-steps {
+        margin-top: 16px;
+        background-color: var(--bg-inset);
+        border: 1px solid var(--border-subtle);
+        border-radius: 14px;
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .step-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 12.5px;
+        color: var(--text-secondary);
+      }
+
+      .step-num {
+        width: 22px;
+        height: 22px;
+        border-radius: 7px;
+        background-color: var(--emerald-soft);
+        color: var(--emerald-text);
+        font-family: "JetBrains Mono", monospace;
+        font-size: 11px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .step-item strong {
+        color: var(--text-primary);
+        font-weight: 700;
+      }
+
+      .footer-note {
+        text-align: center;
+        font-size: 12px;
+        color: var(--text-secondary);
+        opacity: 0.85;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="container">
+      <!-- Top Card: Android APK Direct Download from GitHub Releases -->
+      <section class="card" aria-labelledby="android-app-title">
+        <div class="brand-header">
+          <div class="logo-box">
+            <img
+              src="./assets/aistudio/webstack-logo_e36329d4.png"
+              alt="شعار WebStack"
+              referrerpolicy="no-referrer"
+            />
+          </div>
+          <h1 id="android-app-title" class="app-title">تطبيق عميل WebStack</h1>
+          <span class="version-label">إصدار التشغيل الرسمي · v1.0.0</span>
+          <p class="subtitle-desc">
+            إدارة الشحنات، إصدار وطباعة البوالص، التتبع المباشر على الخريطة، ومتابعة المحفظة المالية للتجار.
+          </p>
+        </div>
+
+        <a
+          href="https://github.com/mostafamhshjd-dev/Client-application/releases/download/latest/webstack-client.apk"
+          download="webstack-client.apk"
+          class="btn-apk"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12" />
+            <path d="m7 10 5 5 5-5" />
+            <path d="M5 20h14" />
+          </svg>
+          <span>تحميل تطبيق أندرويد (APK)</span>
+        </a>
+
+        <a href="./" class="btn-web">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" />
+            <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+            <path d="M2 12h20" />
+          </svg>
+          <span>تشغيل التطبيق مباشرة على المتصفح</span>
+        </a>
+
+        <div class="alert-box" role="note">
+          <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+            <path d="M12 9v4" />
+            <path d="M12 17h.01" />
+          </svg>
+          <p class="alert-text">
+            <strong>عند التثبيت لأول مرة على أندرويد:</strong> افتح الملف بعد التحميل واضغط على
+            <strong>الإعدادات</strong> ثم فعّل خيار <strong>السماح بالتثبيت من مصادر غير معروفة</strong>
+            لإكمال التثبيت مباشرة.
+          </p>
+        </div>
+      </section>
+
+      <!-- Second Card: iPhone (iOS) Safari Web App -->
+      <section class="card" aria-labelledby="ios-app-title">
+        <div class="ios-header">
+          <div class="ios-icon-wrap" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.67-.81 1.12-1.94 1-3.07-.96.04-2.13.64-2.82 1.45-.61.71-1.15 1.86-1.01 2.96 1.07.08 2.16-.54 2.83-1.34" />
+            </svg>
+          </div>
+          <div>
+            <h2 id="ios-app-title" class="ios-title">لمستخدمي آيفون (iOS)</h2>
+            <p class="ios-subtitle">تشغيل مباشر وتثبيت كأيقونة مستقلة عبر Safari</p>
+          </div>
+        </div>
+
+        <a href="./" class="btn-ios">
+          <span>فتح التطبيق على الآيفون</span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M15 3h6v6" />
+            <path d="M10 14 21 3" />
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+          </svg>
+        </a>
+
+        <div class="safari-steps">
+          <div class="step-item">
+            <span class="step-num">1</span>
+            <span>افتح التطبيق عبر متصفح <strong>Safari</strong> بالضغط على الزر أعلاه.</span>
+          </div>
+          <div class="step-item">
+            <span class="step-num">2</span>
+            <span>اضغط على أيقونة <strong>مشاركة (Share)</strong> في شريط المتصفح السفلي.</span>
+          </div>
+          <div class="step-item">
+            <span class="step-num">3</span>
+            <span>اختر <strong>إضافة إلى الشاشة الرئيسية (Add to Home Screen)</strong>.</span>
+          </div>
+        </div>
+      </section>
+
+      <p class="footer-note">WebStack Client · بوابة التاجر المعتمدة</p>
+    </main>
+  </body>
+</html>

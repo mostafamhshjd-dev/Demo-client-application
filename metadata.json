@@ -1,0 +1,6 @@
+{
+  "name": "منصة الإرسال — مركز تحكم التاجر اللوجستي",
+  "description": "منصة إدارة وتوجيه الشحنات الذكية للتجار: تتبع حي للأسطول، إصدار البوالص الفوري، وإدارة المحفظة المالية والتحصيل عند الاستلام.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,266 @@
+export type RouteId =
+  | 'merchant-dashboard'
+  | 'shipments-hub'
+  | 'create-dispatch-order'
+  | 'live-fleet-map'
+  | 'merchant-wallet-account'
+  | 'shipment-live-tracking'
+  | 'merchant-login'
+  | 'merchant-register';
+
+export type IntakeType = 'pickup' | 'dropoff';
+
+export interface TrackingStep {
+  title: string;
+  description: string;
+  time: string;
+  state: 'completed' | 'active' | 'pending';
+}
+
+export type ShipmentMapMode = 'live' | 'locked' | 'none';
+
+export interface MapLocation {
+  mode: ShipmentMapMode;
+  lat?: number;
+  lng?: number;
+  label?: string;
+  updatedAt?: string;
+}
+
+export interface Shipment {
+  id: string;
+  trackingNumber: string;
+  customerName: string;
+  customerPhone: string;
+  governorate: string;
+  area: string;
+  fullAddress: string;
+  statusId: number;
+  statusLabel: string;
+  statusKey: 'warehouse' | 'in_transit' | 'delivered' | 'returned' | 'cancelled' | 'other';
+  paymentMethod: 'cod' | 'prepaid';
+  shipmentValue: number;
+  shippingFee: number;
+  totalAmount: number;
+  currencySymbol?: string;
+  createdAt: string;
+  etaLabel?: string;
+  courierName?: string;
+  courierPhone?: string;
+  weight?: number;
+  pieces?: number;
+  contentDescription?: string;
+  allowExchange?: boolean;
+  allowOpen?: boolean;
+  merchantCode?: string;
+  merchantName?: string;
+  merchantPhone?: string;
+  branchName?: string;
+  companyName?: string;
+  notes?: string;
+  merchantNotes?: string[];
+  timeline: TrackingStep[];
+  canCancel: boolean;
+  mapLocation?: MapLocation;
+}
+
+export interface DashboardStats {
+  total: number;
+  inWarehouse: number;
+  inTransit: number;
+  delivered: number;
+  returned: number;
+  cancelled: number;
+}
+
+export interface DashboardData {
+  stats: DashboardStats;
+  availableBalance: number;
+  pendingBalance: number;
+  currencySymbol?: string;
+  recentShipments: Shipment[];
+}
+
+export interface ShipmentsListResponse {
+  shipments: Shipment[];
+  total: number;
+  page: number;
+  totalPages: number;
+  counts?: Partial<DashboardStats>;
+  currencySymbol?: string;
+}
+
+export interface GovernorateOption {
+  id: string;
+  name: string;
+  lat?: number;
+  lng?: number;
+}
+
+export interface AreaOption {
+  id: string;
+  governorateId: string;
+  name: string;
+  lat?: number;
+  lng?: number;
+}
+
+export interface ServiceOption {
+  id: string;
+  name: string;
+  description?: string;
+  extraFee?: number;
+}
+
+export interface MetaResponse {
+  governorates: GovernorateOption[];
+  areas: AreaOption[];
+  services: ServiceOption[];
+  currencySymbol?: string;
+}
+
+export interface PriceCalculation {
+  shippingFee: number;
+  codFee: number;
+  totalFee: number;
+  netAmount: number;
+  totalCod: number;
+  found: boolean;
+  error?: string;
+  currencySymbol?: string;
+}
+
+export interface GeocodeSearchResult {
+  label: string;
+  lat: number;
+  lng: number;
+  type?: string;
+}
+
+export interface GeocodeSearchResponse {
+  results: GeocodeSearchResult[];
+  primary: GeocodeSearchResult | null;
+  center: { lat: number; lng: number } | null;
+}
+
+export interface TrackResponse {
+  trackingNumber: string;
+  statusId: number;
+  statusLabel: string;
+  customerName?: string;
+  destination?: string;
+  courierName?: string;
+  courierPhone?: string;
+  eta?: string;
+  location?: {
+    lat: number;
+    lng: number;
+    label?: string;
+    updatedAt?: string;
+  } | null;
+  mapLocation?: MapLocation;
+  timeline: TrackingStep[];
+}
+
+export interface FinanceTransaction {
+  id: string;
+  title: string;
+  subtitle: string;
+  date: string;
+  amount: number;
+  type: 'credit' | 'debit' | 'settlement';
+}
+
+export interface FinanceResponse {
+  availableBalance: number;
+  pendingBalance: number;
+  totalCollected: number;
+  currencySymbol?: string;
+  transactions: FinanceTransaction[];
+}
+
+export interface InvoiceSummary {
+  id: string;
+  invoiceNumber: string;
+  date: string;
+  status: string;
+  totalAmount: number;
+  shipmentsCount: number;
+  currencySymbol?: string;
+}
+
+export interface InvoiceDetail extends InvoiceSummary {
+  notes?: string;
+  items: {
+    trackingNumber: string;
+    customerName: string;
+    codAmount: number;
+    shippingFee: number;
+    netAmount: number;
+  }[];
+}
+
+export interface MerchantProfile {
+  storeName: string;
+  ownerName: string;
+  branchName: string;
+  phone: string;
+  email?: string;
+  code?: string;
+  tenantSlug?: string;
+  currencySymbol?: string;
+  availableBalance: number;
+  pendingBalance: number;
+  monthlyCollected: number;
+}
+
+export interface BranchOption {
+  id: string;
+  name: string;
+  governorateId?: string;
+}
+
+export interface RegistrationMetaResponse {
+  governorates: GovernorateOption[];
+  branches: BranchOption[];
+}
+
+export interface RegistrationPayload {
+  tenant_slug: string;
+  account_type: 'client';
+  full_name: string;
+  company_name: string;
+  phone: string;
+  username: string;
+  password: string;
+  address: string;
+  address_lat: number;
+  address_lng: number;
+  governorate_id?: string;
+  requested_branch_id?: string;
+  email?: string;
+}
+
+export interface RegistrationResult {
+  message: string;
+  status: string;
+}
+
+export interface LiveMapCourier {
+  id: string;
+  name: string;
+  courierPhone?: string;
+  lat: number;
+  lng: number;
+  updatedAt?: string;
+  statusId?: number;
+  statusLabel?: string;
+  shipmentsCount: number;
+  trackingNumbers: string[];
+}
+
+export interface LiveMapResponse {
+  couriers: LiveMapCourier[];
+  shipments?: Shipment[];
+  currencySymbol?: string;
+}

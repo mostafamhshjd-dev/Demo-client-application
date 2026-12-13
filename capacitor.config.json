@@ -1,0 +1,12 @@
+{
+  "appId": "uk.codix.webstack.client",
+  "appName": "WebStack Client",
+  "webDir": "dist",
+  "server": {
+    "url": "https://shipping-system.codix.uk/client-app/",
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

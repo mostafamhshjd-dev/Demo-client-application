@@ -1,0 +1,1772 @@
+import {
+  AreaOption,
+  BranchOption,
+  DashboardData,
+  FinanceResponse,
+  FinanceTransaction,
+  GeocodeSearchResponse,
+  GeocodeSearchResult,
+  GovernorateOption,
+  IntakeType,
+  InvoiceDetail,
+  InvoiceSummary,
+  LiveMapCourier,
+  LiveMapResponse,
+  MapLocation,
+  MerchantProfile,
+  MetaResponse,
+  PriceCalculation,
+  RegistrationMetaResponse,
+  RegistrationPayload,
+  RegistrationResult,
+  ServiceOption,
+  Shipment,
+  ShipmentMapMode,
+  ShipmentsListResponse,
+  TrackingStep,
+  TrackResponse,
+} from '../types/logistics';
+
+const isProductionHost =
+  typeof window !== 'undefined' &&
+  window.location.hostname === 'shipping-system.codix.uk';
+
+export const API_BASE_URL = isProductionHost
+  ? '/api/v1'
+  : 'https://shipping-system.codix.uk/api/v1';
+export const PRINT_SHIPMENT_BASE_URL = isProductionHost
+  ? '/client/print_shipments.php'
+  : 'https://shipping-system.codix.uk/client/print_shipments.php';
+
+const TOKEN_KEY = 'webstack_client_token';
+const MERCHANT_KEY = 'webstack_client_merchant';
+const CURRENCY_KEY = 'webstack_client_currency';
+const TENANT_KEY = 'webstack_client_tenant';
+export const DEFAULT_CURRENCY_SYMBOL = 'ج.م';
+
+type UnauthorizedHandler = () => void;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
+  unauthorizedHandler = handler;
+}
+
+export function getStoredTenantSlug(): string {
+  try {
+    return (localStorage.getItem(TENANT_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredTenantSlug(slug: string) {
+  const clean = slug.trim();
+  try {
+    if (clean) {
+      localStorage.setItem(TENANT_KEY, clean);
+    } else {
+      localStorage.removeItem(TENANT_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function syncTenantSlugFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('c')?.trim();
+    if (code) {
+      const prevSlug = getStoredTenantSlug();
+      if (prevSlug && prevSlug !== code) {
+        clearAuthSession();
+      }
+      setStoredTenantSlug(code);
+      return code;
+    }
+  } catch {
+    // ignore URL parsing errors
+  }
+  return null;
+}
+
+syncTenantSlugFromUrl();
+
+export function getStoredToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredToken(token: string) {
+  try {
+    localStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getStoredCurrencySymbol(): string {
+  try {
+    return localStorage.getItem(CURRENCY_KEY) || DEFAULT_CURRENCY_SYMBOL;
+  } catch {
+    return DEFAULT_CURRENCY_SYMBOL;
+  }
+}
+
+export function setStoredCurrencySymbol(symbol: string) {
+  const clean = symbol.trim();
+  if (!clean) return;
+  try {
+    localStorage.setItem(CURRENCY_KEY, clean);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getStoredMerchant(): MerchantProfile | null {
+  try {
+    const raw = localStorage.getItem(MERCHANT_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as MerchantProfile;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredMerchant(merchant: MerchantProfile) {
+  try {
+    localStorage.setItem(MERCHANT_KEY, JSON.stringify(merchant));
+    if (merchant.currencySymbol) {
+      setStoredCurrencySymbol(merchant.currencySymbol);
+    }
+    if (merchant.tenantSlug) {
+      setStoredTenantSlug(merchant.tenantSlug);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearAuthSession() {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(MERCHANT_KEY);
+    localStorage.removeItem(CURRENCY_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getPrintShipmentUrl(shipmentId: string, tenantSlug?: string): string {
+  const slug = (tenantSlug ?? getStoredTenantSlug()).trim();
+  const base = `${PRINT_SHIPMENT_BASE_URL}?ids=${encodeURIComponent(shipmentId)}`;
+  return slug ? `${base}&c=${encodeURIComponent(slug)}` : base;
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status = 500) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+function buildGetUrl(path: string, params?: Record<string, string | number | undefined | null>): string {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const fullPath = `${API_BASE_URL}${cleanPath}`;
+  const isAbsolute = /^https?:\/\//i.test(fullPath);
+  const origin =
+    typeof window !== 'undefined' ? window.location.origin : 'https://shipping-system.codix.uk';
+  const url = isAbsolute ? new URL(fullPath) : new URL(fullPath, origin);
+
+  if (params) {
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v) !== '') {
+        url.searchParams.set(k, String(v));
+      }
+    });
+  }
+  url.searchParams.set('t', String(Date.now()));
+  return isAbsolute ? url.toString() : `${url.pathname}${url.search}`;
+}
+
+async function apiRequest<T = Record<string, unknown>>(
+  path: string,
+  options: {
+    method?: 'GET' | 'POST';
+    params?: Record<string, string | number | undefined | null>;
+    body?: Record<string, unknown>;
+    skipAuth?: boolean;
+    signal?: AbortSignal;
+  } = {}
+): Promise<T> {
+  const { method = 'GET', params, body, skipAuth = false, signal } = options;
+  const token = getStoredToken();
+  const tenantSlug = getStoredTenantSlug();
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+
+  if (method === 'POST') {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  if (tenantSlug) {
+    headers['X-Tenant-Slug'] = tenantSlug;
+  }
+
+  if (!skipAuth && token) {
+    headers['Authorization'] = `Bearer ${token}`;
+    headers['X-Auth-Token'] = token;
+  }
+
+  const url =
+    method === 'GET'
+      ? buildGetUrl(path, params)
+      : `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method,
+      headers,
+      body: method === 'POST' && body ? JSON.stringify(body) : undefined,
+      credentials: 'include',
+      cache: 'no-store',
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new ApiError('تعذر الاتصال بالخادم، يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى', 0);
+  }
+
+  if (response.status === 401 && !skipAuth) {
+    clearAuthSession();
+    if (unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+    throw new ApiError('انتهت صلاحية الجلسة، يرجى تسجيل الدخول مرة أخرى', 401);
+  }
+
+  const rawText = await response.text();
+  if (rawText.includes('__test') || rawText.includes('aes.js')) {
+    try {
+      const lastReload = Number(sessionStorage.getItem('webstack_test_reload') || '0');
+      if (typeof window !== 'undefined' && Date.now() - lastReload > 15000) {
+        sessionStorage.setItem('webstack_test_reload', String(Date.now()));
+        setTimeout(() => window.location.reload(), 1200);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    throw new ApiError(
+      'انتهت جلسة الحماية المؤقتة للخادم، يرجى تحديث الصفحة لتجديد الجلسة تلقائياً.',
+      response.status
+    );
+  }
+
+  let json: Record<string, unknown> | null = null;
+  try {
+    json = JSON.parse(rawText) as Record<string, unknown>;
+  } catch {
+    if (!response.ok) {
+      throw new ApiError(`خطأ من الخادم (${response.status})`, response.status);
+    }
+    throw new ApiError('استجابة غير صالحة من الخادم', response.status);
+  }
+
+  const isFailedStatus =
+    !response.ok ||
+    json.status === 'error' ||
+    json.success === false ||
+    json.ok === false;
+
+  if (isFailedStatus) {
+    const errorsObj = json.errors as Record<string, unknown> | undefined;
+    const firstFieldError = errorsObj
+      ? Object.values(errorsObj)
+          .flat()
+          .find((v) => typeof v === 'string' && v.trim().length > 0)
+      : undefined;
+
+    const effectiveStatus =
+      response.status === 200 && num(json.code ?? json.status_code, 0) === 422
+        ? 422
+        : response.status;
+
+    const serverMsg =
+      (json.message as string) ||
+      (json.error as string) ||
+      (json.msg as string) ||
+      (typeof firstFieldError === 'string' ? firstFieldError : '') ||
+      `فشل تنفيذ الطلب (${effectiveStatus})`;
+    throw new ApiError(serverMsg, effectiveStatus);
+  }
+
+  return json as T;
+}
+
+// Defensive helpers to normalize PHP backend payloads
+function num(val: unknown, fallback = 0): number {
+  if (typeof val === 'number' && !Number.isNaN(val)) return val;
+  if (typeof val === 'string') {
+    const parsed = parseFloat(val.replace(/,/g, ''));
+    return Number.isNaN(parsed) ? fallback : parsed;
+  }
+  return fallback;
+}
+
+function str(val: unknown, fallback = ''): string {
+  if (val === null || val === undefined) return fallback;
+  return String(val);
+}
+
+function nonEmptyStr(...vals: unknown[]): string | undefined {
+  for (const val of vals) {
+    if (val === null || val === undefined) continue;
+    const s = String(val).trim();
+    if (s.length > 0) return s;
+  }
+  return undefined;
+}
+
+function boolVal(val: unknown): boolean | undefined {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'number') return val !== 0;
+  if (typeof val === 'string') {
+    const clean = val.trim().toLowerCase();
+    if (['1', 'true', 'yes', 'y', 'نعم', 'مسموح'].includes(clean)) return true;
+    if (['0', 'false', 'no', 'n', 'لا', 'غير مسموح'].includes(clean)) return false;
+  }
+  return undefined;
+}
+
+function parseValidCoords(
+  latVal: unknown,
+  lngVal: unknown
+): { lat?: number; lng?: number } {
+  const lat = num(latVal, NaN);
+  const lng = num(lngVal, NaN);
+  if (
+    !Number.isNaN(lat) &&
+    !Number.isNaN(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180 &&
+    (lat !== 0 || lng !== 0)
+  ) {
+    return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+  }
+  return {};
+}
+
+function extractCurrencySymbol(
+  ...containers: Array<Record<string, unknown> | null | undefined>
+): string {
+  for (const container of containers) {
+    if (!container || typeof container !== 'object') continue;
+    const direct =
+      container.currency_symbol ??
+      container.currencySymbol ??
+      container.currency_label ??
+      (typeof container.currency === 'string' ? container.currency : undefined) ??
+      (container.currency && typeof container.currency === 'object'
+        ? (container.currency as Record<string, unknown>).symbol ??
+          (container.currency as Record<string, unknown>).label
+        : undefined) ??
+      (container.package && typeof container.package === 'object'
+        ? (container.package as Record<string, unknown>).currency_symbol
+        : undefined) ??
+      (container.plan && typeof container.plan === 'object'
+        ? (container.plan as Record<string, unknown>).currency_symbol
+        : undefined);
+
+    if (typeof direct === 'string' && direct.trim().length > 0) {
+      const symbol = direct.trim();
+      setStoredCurrencySymbol(symbol);
+      return symbol;
+    }
+  }
+  return getStoredCurrencySymbol();
+}
+
+function mapStatusKey(
+  statusId: number,
+  label: string
+): Shipment['statusKey'] {
+  const lower = label.toLowerCase();
+  if (
+    statusId === 1 ||
+    statusId === 4 ||
+    statusId === 5 ||
+    lower.includes('مخزن') ||
+    lower.includes('بيك') ||
+    lower.includes('warehouse') ||
+    lower.includes('جديد') ||
+    lower.includes('pickup')
+  ) {
+    return 'warehouse';
+  }
+  if (
+    statusId === 2 ||
+    statusId === 3 ||
+    statusId === 7 ||
+    lower.includes('توصيل') ||
+    lower.includes('طريق') ||
+    lower.includes('مندوب') ||
+    lower.includes('transit')
+  ) {
+    return 'in_transit';
+  }
+  if (
+    statusId === 8 ||
+    statusId === 10 ||
+    lower.includes('تسليم') ||
+    lower.includes('delivered')
+  ) {
+    return 'delivered';
+  }
+  if (
+    statusId === 6 ||
+    statusId === 11 ||
+    statusId === 12 ||
+    statusId === 15 ||
+    lower.includes('مرتجع') ||
+    lower.includes('فشل') ||
+    lower.includes('return')
+  ) {
+    return 'returned';
+  }
+  if (statusId === 9 || lower.includes('مؤجل')) {
+    return 'other';
+  }
+  if (lower.includes('ملغ') || lower.includes('cancel')) {
+    return 'cancelled';
+  }
+  return 'other';
+}
+
+function mapTimeline(rawList: unknown): TrackingStep[] {
+  if (!Array.isArray(rawList)) return [];
+  return rawList.map((item, idx) => {
+    const obj = (item || {}) as Record<string, unknown>;
+    const isLast = idx === rawList.length - 1;
+    const rawState = str(obj.state).toLowerCase();
+    const state: TrackingStep['state'] =
+      rawState === 'active' || rawState === 'current'
+        ? 'active'
+        : rawState === 'pending'
+        ? 'pending'
+        : isLast
+        ? 'active'
+        : 'completed';
+    return {
+      title: str(obj.title || obj.status_name || obj.status || obj.event, 'تحديث حالة الشحنة'),
+      description: str(obj.description || obj.notes || obj.note || obj.details, ''),
+      time: str(obj.time || obj.created_at || obj.date || obj.timestamp, ''),
+      state,
+    };
+  });
+}
+
+function defaultMapLabel(
+  mode: ShipmentMapMode,
+  statusKey: Shipment['statusKey'],
+  statusLabel: string
+): string {
+  if (mode === 'live') return 'موقع المندوب المباشر الآن';
+  if (mode === 'locked') {
+    if (statusKey === 'delivered') return 'موقع التسليم';
+    if (statusKey === 'returned') return 'موقع الرفض';
+    if (statusKey === 'cancelled') return 'موقع الإلغاء';
+    return statusLabel ? `موقع ${statusLabel}` : 'موقع تنفيذ الحالة';
+  }
+  return 'بانتظار تسجيل إحداثيات المندوب';
+}
+
+function parseMapLocation(
+  containers: Array<Record<string, unknown> | null | undefined>,
+  statusKey: Shipment['statusKey'],
+  statusLabel: string,
+  statusId?: number
+): MapLocation {
+  let rawMapLoc: Record<string, unknown> | null = null;
+  let fallbackLoc: Record<string, unknown> | null = null;
+  let flatLat = NaN;
+  let flatLng = NaN;
+  let flatContainer: Record<string, unknown> | null = null;
+
+  for (const container of containers) {
+    if (!container || typeof container !== 'object') continue;
+    if (!rawMapLoc && container.map_location && typeof container.map_location === 'object') {
+      rawMapLoc = container.map_location as Record<string, unknown>;
+    }
+    if (!fallbackLoc) {
+      const candidate =
+        (container.courier_location && typeof container.courier_location === 'object'
+          ? (container.courier_location as Record<string, unknown>)
+          : null) ||
+        (container.location && typeof container.location === 'object'
+          ? (container.location as Record<string, unknown>)
+          : null);
+      if (candidate) {
+        fallbackLoc = candidate;
+      }
+    }
+    if (Number.isNaN(flatLat) || Number.isNaN(flatLng)) {
+      const candidateLat = num(
+        container.lat ??
+          container.latitude ??
+          container.courier_lat ??
+          container.recipient_lat ??
+          container.customer_lat ??
+          container.delivery_lat ??
+          container.address_lat,
+        NaN
+      );
+      const candidateLng = num(
+        container.lng ??
+          container.longitude ??
+          container.courier_lng ??
+          container.recipient_lng ??
+          container.customer_lng ??
+          container.delivery_lng ??
+          container.address_lng,
+        NaN
+      );
+      if (
+        !Number.isNaN(candidateLat) &&
+        !Number.isNaN(candidateLng) &&
+        (candidateLat !== 0 || candidateLng !== 0)
+      ) {
+        flatLat = candidateLat;
+        flatLng = candidateLng;
+        flatContainer = container;
+      }
+    }
+  }
+
+  const source = rawMapLoc || fallbackLoc;
+  if (!source && (Number.isNaN(flatLat) || Number.isNaN(flatLng))) {
+    return { mode: 'none' };
+  }
+
+  if (source) {
+    const rawMode = str(source.mode).toLowerCase();
+    if (rawMode === 'none') {
+      return {
+        mode: 'none',
+        label: str(source.label || source.message || source.status_label, ''),
+      };
+    }
+
+    const lat = num(source.lat ?? source.latitude, flatLat);
+    const lng = num(source.lng ?? source.longitude, flatLng);
+    const hasValidCoords =
+      !Number.isNaN(lat) && !Number.isNaN(lng) && (lat !== 0 || lng !== 0);
+
+    if (!hasValidCoords) {
+      return { mode: 'none' };
+    }
+
+    let mode: ShipmentMapMode;
+    if (rawMode === 'live' || rawMode === 'locked') {
+      mode = rawMode;
+    } else {
+      mode =
+        statusKey === 'delivered' ||
+        statusKey === 'returned' ||
+        statusKey === 'cancelled' ||
+        (statusId !== undefined && [8, 9, 10, 11, 12, 13, 14].includes(statusId))
+          ? 'locked'
+          : 'live';
+    }
+
+    const serverLabel = str(
+      source.label || source.status_label || source.title || source.badge || source.address,
+      ''
+    );
+
+    return {
+      mode,
+      lat,
+      lng,
+      label: serverLabel || defaultMapLabel(mode, statusKey, statusLabel),
+      updatedAt: str(
+        source.updated_at ||
+          source.locked_at ||
+          source.recorded_at ||
+          source.timestamp ||
+          source.time,
+        ''
+      ),
+    };
+  }
+
+  const mode: ShipmentMapMode =
+    statusKey === 'delivered' ||
+    statusKey === 'returned' ||
+    statusKey === 'cancelled' ||
+    (statusId !== undefined && [8, 9, 10, 11, 12, 13, 14].includes(statusId))
+      ? 'locked'
+      : 'live';
+
+  return {
+    mode,
+    lat: flatLat,
+    lng: flatLng,
+    label: defaultMapLabel(mode, statusKey, statusLabel),
+    updatedAt: str(
+      flatContainer?.location_updated_at || flatContainer?.updated_at || '',
+      ''
+    ),
+  };
+}
+
+function mapShipment(raw: Record<string, unknown>, fallbackCurrency?: string): Shipment {
+  const id = str(raw.id || raw.shipment_id);
+  const trackingNumber = str(
+    raw.tracking_number || raw.tracking_no || raw.awb || raw.barcode || raw.code || id
+  );
+  const statusId = num(raw.status_id ?? raw.status_code ?? raw.state_id, 1);
+  const statusLabel = str(
+    raw.status_name || raw.status_label || raw.status_text || raw.status,
+    statusId === 1 ? 'بالمخزن' : statusId === 2 ? 'قيد التوصيل' : 'نشطة'
+  );
+  const statusKey = mapStatusKey(statusId, statusLabel);
+
+  const shipmentValue = num(raw.shipment_value ?? raw.cod_amount ?? raw.order_value ?? raw.amount);
+  const shippingFee = num(raw.shipping_fee ?? raw.delivery_fee ?? raw.shipping_cost);
+  const totalAmount = num(raw.total_amount ?? raw.total ?? raw.cod_total, shipmentValue);
+  const paymentRaw = str(raw.payment_method || raw.payment_type).toLowerCase();
+  const paymentMethod: 'cod' | 'prepaid' =
+    paymentRaw.includes('prepaid') || paymentRaw === '0' || shipmentValue === 0 ? 'prepaid' : 'cod';
+
+  const merchantNotesRaw = raw.merchant_notes || raw.notes_history;
+  const merchantNotes = Array.isArray(merchantNotesRaw)
+    ? merchantNotesRaw.map((n) =>
+        typeof n === 'string'
+          ? n
+          : str((n as Record<string, unknown>).note || (n as Record<string, unknown>).text)
+      )
+    : [];
+
+  const currencySymbol =
+    str(raw.currency_symbol || raw.currencySymbol, '') || fallbackCurrency || getStoredCurrencySymbol();
+
+  const merchantObj =
+    (raw.merchant as Record<string, unknown> | undefined) ||
+    (raw.client as Record<string, unknown> | undefined) ||
+    (raw.sender as Record<string, unknown> | undefined);
+  const branchObj = raw.branch as Record<string, unknown> | undefined;
+  const companyObj = raw.company as Record<string, unknown> | undefined;
+
+  const contentDescription = nonEmptyStr(
+    raw.content_description,
+    raw.contents,
+    raw.content,
+    raw.shipment_contents,
+    raw.package_contents,
+    raw.items_description,
+    raw.product_name,
+    raw.item_description,
+    raw.description
+  );
+
+  const piecesRaw = raw.pieces ?? raw.quantity ?? raw.qty ?? raw.items_count ?? raw.packages_count;
+  const pieces = piecesRaw !== undefined && piecesRaw !== null ? Math.max(1, num(piecesRaw, 1)) : undefined;
+
+  const allowExchange = boolVal(
+    raw.allow_exchange ?? raw.is_exchange ?? raw.exchange_allowed ?? raw.exchange
+  );
+  const allowOpen = boolVal(
+    raw.allow_open ?? raw.can_open ?? raw.open_allowed ?? raw.allow_package_open ?? raw.open_package
+  );
+
+  return {
+    id,
+    trackingNumber,
+    customerName: str(raw.customer_name || raw.recipient_name || raw.receiver_name || raw.client_name, 'عميل'),
+    customerPhone: str(raw.customer_phone || raw.recipient_phone || raw.phone || raw.mobile, ''),
+    governorate: str(raw.governorate_name || raw.governorate || raw.city, ''),
+    area: str(raw.area_name || raw.area || raw.district || raw.region, ''),
+    fullAddress: str(raw.address || raw.full_address || raw.recipient_address, ''),
+    statusId,
+    statusLabel,
+    statusKey,
+    paymentMethod,
+    shipmentValue,
+    shippingFee,
+    totalAmount,
+    currencySymbol,
+    createdAt: str(raw.created_at || raw.date || raw.created_at_formatted, ''),
+    etaLabel: str(raw.eta || raw.expected_delivery || '', ''),
+    courierName: str(raw.courier_name || raw.driver_name || raw.delegate_name, ''),
+    courierPhone: str(
+      raw.courier_phone ||
+        raw.driver_phone ||
+        raw.delegate_phone ||
+        raw.courier_mobile ||
+        (raw.courier as Record<string, unknown> | undefined)?.phone,
+      ''
+    ),
+    weight: num(raw.weight, 1),
+    pieces,
+    contentDescription,
+    allowExchange,
+    allowOpen,
+    merchantCode: nonEmptyStr(
+      raw.merchant_code,
+      raw.client_code,
+      raw.client_id,
+      raw.merchant_id,
+      merchantObj?.code,
+      merchantObj?.client_code,
+      merchantObj?.id
+    ),
+    merchantName: nonEmptyStr(
+      raw.merchant_name,
+      raw.sender_name,
+      raw.store_name,
+      raw.company_name,
+      merchantObj?.store_name,
+      merchantObj?.company_name,
+      merchantObj?.name
+    ),
+    merchantPhone: nonEmptyStr(
+      raw.merchant_phone,
+      raw.sender_phone,
+      raw.client_phone,
+      merchantObj?.phone,
+      merchantObj?.mobile
+    ),
+    branchName: nonEmptyStr(
+      raw.branch_name,
+      raw.branch,
+      raw.hub_name,
+      branchObj?.name,
+      branchObj?.branch_name,
+      merchantObj?.branch_name
+    ),
+    companyName: nonEmptyStr(
+      raw.system_name,
+      raw.platform_name,
+      raw.carrier_name,
+      raw.brand_name,
+      companyObj?.name,
+      companyObj?.company_name
+    ),
+    notes: str(raw.notes || raw.merchant_note || raw.delivery_notes, ''),
+    merchantNotes,
+    timeline: mapTimeline(raw.timeline || raw.history || raw.logs || raw.tracking_history),
+    canCancel: statusId === 1 || statusId === 2,
+    mapLocation: parseMapLocation([raw], statusKey, statusLabel, statusId),
+  };
+}
+
+function extractTenantSlug(
+  ...containers: Array<Record<string, unknown> | null | undefined>
+): string | undefined {
+  for (const container of containers) {
+    if (!container || typeof container !== 'object') continue;
+    const tenantObj =
+      container.tenant && typeof container.tenant === 'object'
+        ? (container.tenant as Record<string, unknown>)
+        : undefined;
+    const slug = nonEmptyStr(
+      tenantObj?.slug,
+      container.tenant_slug,
+      container.tenantSlug
+    );
+    if (slug) return slug;
+  }
+  return undefined;
+}
+
+function mapMerchantProfile(
+  raw: Record<string, unknown>,
+  ...extraContainers: Array<Record<string, unknown> | null | undefined>
+): MerchantProfile {
+  const currencySymbol = extractCurrencySymbol(raw, ...extraContainers);
+  const tenantSlug = extractTenantSlug(raw, ...extraContainers);
+  return {
+    storeName: str(
+      raw.store_name || raw.company_name || raw.business_name || raw.name || raw.username,
+      'حساب التاجر'
+    ),
+    ownerName: str(raw.owner_name || raw.contact_name || raw.full_name || raw.name, ''),
+    branchName: str(raw.branch_name || raw.branch || raw.hub_name || raw.city, 'الفرع الرئيسي'),
+    phone: str(raw.phone || raw.mobile || raw.username, ''),
+    email: str(raw.email, ''),
+    code: str(raw.code || raw.client_code || raw.id, ''),
+    tenantSlug,
+    currencySymbol,
+    availableBalance: num(raw.available_balance ?? raw.balance ?? raw.wallet_balance),
+    pendingBalance: num(raw.pending_balance ?? raw.cod_pending ?? raw.under_collection),
+    monthlyCollected: num(raw.monthly_collected ?? raw.total_collected ?? raw.month_sales),
+  };
+}
+
+// 1. Auth API
+export async function loginMerchant(
+  username: string,
+  password: string,
+  tenantSlug?: string
+): Promise<{
+  token: string;
+  merchant: MerchantProfile;
+}> {
+  const cleanSlug = (tenantSlug ?? getStoredTenantSlug()).trim();
+  if (tenantSlug !== undefined) {
+    setStoredTenantSlug(cleanSlug);
+  }
+
+  const res = await apiRequest<Record<string, unknown>>('/auth/login.php', {
+    method: 'POST',
+    skipAuth: true,
+    body: {
+      username,
+      password,
+      app_type: 'client',
+      tenant_slug: cleanSlug,
+    },
+  });
+
+  const data = (res.data as Record<string, unknown>) || res;
+  const token = str(data.token || data.access_token || res.token);
+  if (!token) {
+    const serverMsg = str(
+      res.message || data.message || res.error || data.error,
+      'لم يتم استلام رمز الجلسة (Token) من الخادم'
+    );
+    throw new ApiError(serverMsg, 401);
+  }
+
+  const userObj =
+    (data.user as Record<string, unknown>) ||
+    (data.client as Record<string, unknown>) ||
+    (data.merchant as Record<string, unknown>) ||
+    data;
+
+  const returnedTenantSlug = extractTenantSlug(res, data, userObj);
+  if (returnedTenantSlug) {
+    setStoredTenantSlug(returnedTenantSlug);
+  }
+
+  const merchant = mapMerchantProfile(userObj, data, res);
+  if (returnedTenantSlug) {
+    merchant.tenantSlug = returnedTenantSlug;
+  } else if (cleanSlug) {
+    merchant.tenantSlug = cleanSlug;
+  }
+
+  setStoredToken(token);
+  setStoredMerchant(merchant);
+  return { token, merchant };
+}
+
+export async function logoutMerchant(): Promise<void> {
+  try {
+    await apiRequest('/auth/logout.php', { method: 'POST', body: {} });
+  } catch {
+    // Always clear local session even if network fails
+  } finally {
+    clearAuthSession();
+  }
+}
+
+function parseRegistrationMetaPayload(res: Record<string, unknown>): RegistrationMetaResponse {
+  const data = (res.data as Record<string, unknown>) || res;
+  const rawGovs = (data.governorates as unknown[]) || (data.cities as unknown[]) || [];
+  const rawBranches = (data.branches as unknown[]) || (data.hubs as unknown[]) || [];
+
+  const governorates: GovernorateOption[] = Array.isArray(rawGovs)
+    ? rawGovs
+        .map((g) => {
+          const obj = (g || {}) as Record<string, unknown>;
+          return {
+            id: str(obj.id || obj.governorate_id),
+            name: str(obj.name || obj.name_ar || obj.title),
+          };
+        })
+        .filter((g) => g.id && g.name)
+    : [];
+
+  const branches: BranchOption[] = Array.isArray(rawBranches)
+    ? rawBranches
+        .map((b) => {
+          const obj = (b || {}) as Record<string, unknown>;
+          return {
+            id: str(obj.id || obj.branch_id),
+            name: str(obj.name || obj.branch_name || obj.name_ar || obj.title),
+            governorateId: str(obj.governorate_id || obj.gov_id, ''),
+          };
+        })
+        .filter((b) => b.id && b.name)
+    : [];
+
+  return { governorates, branches };
+}
+
+export async function fetchRegistrationMeta(
+  tenantSlug: string,
+  signal?: AbortSignal
+): Promise<RegistrationMetaResponse> {
+  const cleanSlug = tenantSlug.trim();
+  if (!cleanSlug) {
+    return { governorates: [], branches: [] };
+  }
+
+  const res = await apiRequest<Record<string, unknown>>('/auth/register.php', {
+    method: 'GET',
+    params: { c: cleanSlug },
+    skipAuth: true,
+    signal,
+  });
+
+  const returnedSlug = extractTenantSlug(res, (res.data as Record<string, unknown>) || null);
+  if (returnedSlug) {
+    setStoredTenantSlug(returnedSlug);
+  }
+
+  return parseRegistrationMetaPayload(res);
+}
+
+export async function registerMerchant(
+  payload: RegistrationPayload
+): Promise<RegistrationResult> {
+  const cleanSlug = (payload.tenant_slug || getStoredTenantSlug()).trim();
+  const cleanPayload: Record<string, unknown> = {
+    tenant_slug: cleanSlug,
+    account_type: payload.account_type,
+    full_name: payload.full_name,
+    company_name: payload.company_name,
+    phone: payload.phone,
+    username: payload.username,
+    password: payload.password,
+    address: payload.address,
+    address_lat: payload.address_lat,
+    address_lng: payload.address_lng,
+  };
+
+  if (payload.governorate_id) {
+    cleanPayload.governorate_id = payload.governorate_id;
+  }
+  if (payload.requested_branch_id) {
+    cleanPayload.requested_branch_id = payload.requested_branch_id;
+  }
+  if (payload.email) {
+    cleanPayload.email = payload.email;
+  }
+
+  const res = await apiRequest<Record<string, unknown>>('/auth/register.php', {
+    method: 'POST',
+    skipAuth: true,
+    body: cleanPayload,
+  });
+
+  const data = (res.data as Record<string, unknown>) || res;
+  const returnedSlug = extractTenantSlug(res, data);
+  if (returnedSlug) {
+    setStoredTenantSlug(returnedSlug);
+  }
+
+  return {
+    message: str(
+      res.message || data.message,
+      'تم استلام طلب التسجيل بنجاح. حسابك الآن قيد المراجعة من قِبل الإدارة / الفرع ولن يعمل إلا بعد الموافقة والتفعيل.'
+    ),
+    status: str(data.status || res.status, 'pending_approval'),
+  };
+}
+
+// 2. Dashboard API
+export async function fetchDashboard(): Promise<DashboardData> {
+  const res = await apiRequest<Record<string, unknown>>('/client/dashboard.php', {
+    method: 'GET',
+  });
+  const data = (res.data as Record<string, unknown>) || res;
+  const statsObj = (data.stats as Record<string, unknown>) || (data.counts as Record<string, unknown>) || data;
+  const financeObj =
+    (data.finance as Record<string, unknown>) ||
+    (data.wallet as Record<string, unknown>) ||
+    (data.summary as Record<string, unknown>) ||
+    data;
+
+  const currencySymbol = extractCurrencySymbol(financeObj, data, res);
+
+  const rawShipments =
+    (data.recent_shipments as unknown[]) ||
+    (data.latest_shipments as unknown[]) ||
+    (data.shipments as unknown[]) ||
+    [];
+
+  const inWarehouse = num(statsObj.in_warehouse ?? statsObj.warehouse ?? statsObj.pending ?? statsObj.new_count);
+  const inTransit = num(statsObj.in_transit ?? statsObj.out_for_delivery ?? statsObj.shipping ?? statsObj.active);
+  const delivered = num(statsObj.delivered ?? statsObj.completed);
+  const returned = num(statsObj.returned ?? statsObj.returns);
+  const cancelled = num(statsObj.cancelled ?? statsObj.canceled);
+  const total = num(
+    statsObj.total ?? statsObj.total_shipments,
+    inWarehouse + inTransit + delivered + returned + cancelled
+  );
+
+  return {
+    stats: {
+      total,
+      inWarehouse,
+      inTransit,
+      delivered,
+      returned,
+      cancelled,
+    },
+    availableBalance: num(financeObj.available_balance ?? financeObj.balance ?? financeObj.wallet_balance),
+    pendingBalance: num(financeObj.pending_balance ?? financeObj.cod_pending ?? financeObj.under_collection),
+    currencySymbol,
+    recentShipments: Array.isArray(rawShipments)
+      ? rawShipments
+          .slice(0, 10)
+          .map((item) => mapShipment((item || {}) as Record<string, unknown>, currencySymbol))
+      : [],
+  };
+}
+
+// 3. Shipments Hub & Details API
+export async function fetchShipments(params: {
+  scope?: string;
+  search?: string;
+  status_id?: string | number;
+  page?: number;
+}): Promise<ShipmentsListResponse> {
+  const res = await apiRequest<Record<string, unknown>>('/client/shipments.php', {
+    method: 'GET',
+    params: {
+      scope: params.scope,
+      search: params.search,
+      status_id: params.status_id,
+      page: params.page || 1,
+    },
+  });
+
+  const data = (res.data as Record<string, unknown>) || res;
+  const currencySymbol = extractCurrencySymbol(
+    Array.isArray(data) ? null : data,
+    res
+  );
+  const rawList =
+    (Array.isArray(data) ? data : null) ||
+    (data.shipments as unknown[]) ||
+    (data.items as unknown[]) ||
+    (data.rows as unknown[]) ||
+    (res.shipments as unknown[]) ||
+    [];
+
+  const pagination = (data.pagination as Record<string, unknown>) || data;
+  const shipments = rawList.map((item) =>
+    mapShipment((item || {}) as Record<string, unknown>, currencySymbol)
+  );
+
+  return {
+    shipments,
+    total: num(pagination.total ?? pagination.total_count, shipments.length),
+    page: num(pagination.current_page ?? pagination.page, params.page || 1),
+    totalPages: Math.max(1, num(pagination.total_pages ?? pagination.last_page, 1)),
+    currencySymbol,
+  };
+}
+
+export async function fetchShipmentDetails(id: string): Promise<Shipment> {
+  const res = await apiRequest<Record<string, unknown>>('/client/shipment_details.php', {
+    method: 'GET',
+    params: { id },
+  });
+  const data = (res.data as Record<string, unknown>) || (res.shipment as Record<string, unknown>) || res;
+  const shipmentObj = (data.shipment as Record<string, unknown>) || data;
+  const currencySymbol = extractCurrencySymbol(shipmentObj, data, res);
+  const mapped = mapShipment(shipmentObj, currencySymbol);
+
+  const topMerchant =
+    (data.merchant as Record<string, unknown> | undefined) ||
+    (data.client as Record<string, unknown> | undefined) ||
+    (res.merchant as Record<string, unknown> | undefined);
+  const topCompany =
+    (data.company as Record<string, unknown> | undefined) ||
+    (res.company as Record<string, unknown> | undefined);
+  const topBranch =
+    (data.branch as Record<string, unknown> | undefined) ||
+    (res.branch as Record<string, unknown> | undefined);
+
+  if (!mapped.contentDescription) {
+    mapped.contentDescription = nonEmptyStr(
+      data.content_description,
+      data.contents,
+      data.content,
+      data.shipment_contents,
+      data.package_contents
+    );
+  }
+  if (!mapped.merchantCode) {
+    mapped.merchantCode = nonEmptyStr(
+      data.merchant_code,
+      data.client_code,
+      topMerchant?.code,
+      topMerchant?.client_code,
+      topMerchant?.id
+    );
+  }
+  if (!mapped.merchantName) {
+    mapped.merchantName = nonEmptyStr(
+      data.merchant_name,
+      data.sender_name,
+      topMerchant?.store_name,
+      topMerchant?.company_name,
+      topMerchant?.name
+    );
+  }
+  if (!mapped.merchantPhone) {
+    mapped.merchantPhone = nonEmptyStr(
+      data.merchant_phone,
+      data.sender_phone,
+      topMerchant?.phone,
+      topMerchant?.mobile
+    );
+  }
+  if (!mapped.branchName) {
+    mapped.branchName = nonEmptyStr(
+      data.branch_name,
+      topBranch?.name,
+      topBranch?.branch_name,
+      topMerchant?.branch_name
+    );
+  }
+  if (!mapped.companyName) {
+    mapped.companyName = nonEmptyStr(
+      data.company_name,
+      data.system_name,
+      topCompany?.name,
+      topCompany?.company_name
+    );
+  }
+
+  // Merge timeline if returned at top level of data
+  if (mapped.timeline.length === 0 && (data.timeline || data.history || data.logs)) {
+    mapped.timeline = mapTimeline(data.timeline || data.history || data.logs);
+  }
+  mapped.mapLocation = parseMapLocation(
+    [shipmentObj, data, res],
+    mapped.statusKey,
+    mapped.statusLabel,
+    mapped.statusId
+  );
+  return mapped;
+}
+
+export async function addMerchantNote(shipmentId: string, note: string): Promise<string> {
+  const res = await apiRequest<Record<string, unknown>>('/client/shipment_details.php', {
+    method: 'POST',
+    body: {
+      id: shipmentId,
+      shipment_id: shipmentId,
+      action: 'add_merchant_note',
+      note,
+    },
+  });
+  return str(res.message, 'تمت إضافة الملاحظة وحفظها بنجاح');
+}
+
+export async function cancelShipment(shipmentId: string): Promise<string> {
+  const res = await apiRequest<Record<string, unknown>>('/client/shipment_details.php', {
+    method: 'POST',
+    body: {
+      id: shipmentId,
+      shipment_id: shipmentId,
+      action: 'cancel_shipment',
+    },
+  });
+  return str(res.message, 'تم إلغاء الشحنة بنجاح');
+}
+
+// 4. Meta, Price Calculator, Scoped Geocode Search & Create Shipment API
+export async function fetchMeta(): Promise<MetaResponse> {
+  const res = await apiRequest<Record<string, unknown>>('/client/meta.php', {
+    method: 'GET',
+  });
+  const data = (res.data as Record<string, unknown>) || res;
+  const currencySymbol = extractCurrencySymbol(data, res);
+  const returnedTenantSlug = extractTenantSlug(data, res);
+  if (returnedTenantSlug) {
+    setStoredTenantSlug(returnedTenantSlug);
+  }
+
+  const rawGovs = (data.governorates as unknown[]) || (data.cities as unknown[]) || [];
+  const rawAreas = (data.areas as unknown[]) || (data.regions as unknown[]) || [];
+  const rawServices = (data.services as unknown[]) || [];
+
+  const governorates: GovernorateOption[] = rawGovs.map((g) => {
+    const obj = (g || {}) as Record<string, unknown>;
+    const coords = parseValidCoords(
+      obj.lat ?? obj.latitude,
+      obj.lng ?? obj.lon ?? obj.longitude
+    );
+    return {
+      id: str(obj.id || obj.governorate_id),
+      name: str(obj.name || obj.name_ar || obj.title),
+      ...coords,
+    };
+  });
+
+  const areaMap = new Map<string, AreaOption>();
+  const pushArea = (obj: Record<string, unknown>, fallbackGovId = '') => {
+    const id = str(obj.id || obj.area_id);
+    const name = str(obj.name || obj.name_ar || obj.title);
+    if (!id || !name) return;
+    const govId = str(obj.governorate_id || obj.gov_id || obj.city_id, fallbackGovId);
+    const coords = parseValidCoords(
+      obj.lat ?? obj.latitude,
+      obj.lng ?? obj.lon ?? obj.longitude
+    );
+    const existing = areaMap.get(id);
+    areaMap.set(id, {
+      id,
+      governorateId: govId || existing?.governorateId || '',
+      name,
+      lat: coords.lat ?? existing?.lat,
+      lng: coords.lng ?? existing?.lng,
+    });
+  };
+
+  if (Array.isArray(rawAreas)) {
+    rawAreas.forEach((a) => pushArea((a || {}) as Record<string, unknown>));
+  }
+
+  const rawAreasByGov = data.areas_by_governorate ?? res.areas_by_governorate;
+  if (rawAreasByGov && typeof rawAreasByGov === 'object' && !Array.isArray(rawAreasByGov)) {
+    Object.entries(rawAreasByGov as Record<string, unknown>).forEach(([govKey, list]) => {
+      if (Array.isArray(list)) {
+        list.forEach((a) => pushArea((a || {}) as Record<string, unknown>, govKey));
+      }
+    });
+  } else if (Array.isArray(rawAreasByGov)) {
+    rawAreasByGov.forEach((a) => pushArea((a || {}) as Record<string, unknown>));
+  }
+
+  const areas = Array.from(areaMap.values());
+
+  const services: ServiceOption[] = rawServices.map((s) => {
+    const obj = s as Record<string, unknown>;
+    return {
+      id: str(obj.id || obj.service_id || obj.code),
+      name: str(obj.name || obj.name_ar || obj.title),
+      description: str(obj.description, ''),
+      extraFee: num(obj.extra_fee ?? obj.price ?? obj.fee, 0),
+    };
+  });
+
+  return { governorates, areas, services, currencySymbol };
+}
+
+export async function calculatePrice(params: {
+  governorate_id: string;
+  area_id?: string;
+  weight: number;
+  shipment_value: number;
+  service_id?: string;
+  intake_type?: IntakeType;
+}): Promise<PriceCalculation> {
+  const res = await apiRequest<Record<string, unknown>>('/client/meta.php', {
+    method: 'GET',
+    params: {
+      action: 'calculate_price',
+      governorate_id: params.governorate_id,
+      area_id: params.area_id,
+      weight: params.weight,
+      service_id: params.service_id,
+      shipment_value: params.shipment_value,
+    },
+  });
+  const data = (res.data as Record<string, unknown>) || res;
+  const currencySymbol = extractCurrencySymbol(data, res);
+  const found = data.found !== false && res.found !== false;
+  const error = !found
+    ? str(data.error || res.error || data.message || res.message, 'تعذر احتساب السعر لهذه الوجهة')
+    : undefined;
+
+  const totalShipping = num(
+    data.total_shipping ?? data.shipping_fee ?? data.price ?? data.delivery_fee ?? data.total_fee,
+    0
+  );
+  const codFee = num(data.cod_fee ?? data.collection_fee, 0);
+  const netAmount = num(data.net_merchant ?? data.net_amount, params.shipment_value);
+  const totalCod = num(
+    data.total_order_amount ?? data.total_cod ?? data.total_amount,
+    params.shipment_value + totalShipping
+  );
+
+  return {
+    shippingFee: totalShipping,
+    codFee,
+    totalFee: totalShipping,
+    netAmount,
+    totalCod,
+    found,
+    error,
+    currencySymbol,
+  };
+}
+
+export async function geocodeSearch(params: {
+  governorate_id: string;
+  area_id?: string;
+  q: string;
+  signal?: AbortSignal;
+}): Promise<GeocodeSearchResponse> {
+  const res = await apiRequest<Record<string, unknown>>('/client/meta.php', {
+    method: 'GET',
+    params: {
+      action: 'geocode_search',
+      governorate_id: params.governorate_id,
+      area_id: params.area_id,
+      q: params.q,
+    },
+    signal: params.signal,
+  });
+
+  const data = (res.data as Record<string, unknown>) || res;
+
+  const parsePoint = (raw: unknown): GeocodeSearchResult | null => {
+    if (!raw || typeof raw !== 'object') return null;
+    const obj = raw as Record<string, unknown>;
+    const coords = parseValidCoords(
+      obj.lat ?? obj.latitude,
+      obj.lng ?? obj.lon ?? obj.longitude
+    );
+    if (typeof coords.lat !== 'number' || typeof coords.lng !== 'number') {
+      return null;
+    }
+    return {
+      label: str(
+        obj.label || obj.display_name || obj.name || obj.address || obj.title,
+        `${coords.lat}, ${coords.lng}`
+      ),
+      lat: coords.lat,
+      lng: coords.lng,
+      type: str(obj.type || obj.class, '') || undefined,
+    };
+  };
+
+  const rawResults =
+    (Array.isArray(data.results) ? data.results : null) ||
+    (Array.isArray(res.results) ? res.results : null) ||
+    [];
+
+  const results: GeocodeSearchResult[] = rawResults
+    .map(parsePoint)
+    .filter((item): item is GeocodeSearchResult => item !== null);
+
+  const primary = parsePoint(data.primary ?? res.primary) || results[0] || null;
+
+  const rawCenter = (data.center ?? res.center) as Record<string, unknown> | undefined;
+  const centerCoords = rawCenter
+    ? parseValidCoords(
+        rawCenter.lat ?? rawCenter.latitude,
+        rawCenter.lng ?? rawCenter.lon ?? rawCenter.longitude
+      )
+    : {};
+  const center =
+    typeof centerCoords.lat === 'number' && typeof centerCoords.lng === 'number'
+      ? { lat: centerCoords.lat, lng: centerCoords.lng }
+      : null;
+
+  return { results, primary, center };
+}
+
+let createShipmentInFlight = false;
+
+export async function createShipment(payload: {
+  receiver_name?: string;
+  customer_name?: string;
+  customer_phone: string;
+  governorate_id: string;
+  area_id?: string;
+  address: string;
+  intake_type: IntakeType;
+  weight: number;
+  pieces: number;
+  shipment_value: number;
+  service_id?: string;
+  notes?: string;
+  content_description?: string;
+  allow_exchange?: boolean | number;
+  allow_open?: boolean | number;
+  dest_lat?: number;
+  dest_lng?: number;
+  lat?: number;
+  lng?: number;
+  address_lat?: number;
+  address_lng?: number;
+  recipient_lat?: number;
+  recipient_lng?: number;
+}): Promise<{ id: string; trackingNumber: string; message: string }> {
+  const receiverName = (payload.receiver_name ?? payload.customer_name ?? '').trim();
+  if (!receiverName) {
+    throw new ApiError('يرجى إدخال اسم المستلم (receiver_name).', 422);
+  }
+  if (createShipmentInFlight) {
+    throw new ApiError('جاري إرسال طلب إنشاء الشحنة بالفعل، يرجى الانتظار...', 429);
+  }
+
+  const trimmedContent = payload.content_description?.trim();
+  const body: Record<string, unknown> = {
+    ...payload,
+    receiver_name: receiverName,
+    customer_name: receiverName,
+    customer_phone: payload.customer_phone.trim(),
+    address: payload.address.trim(),
+    pieces: payload.pieces,
+    quantity: payload.pieces,
+  };
+
+  if (trimmedContent) {
+    body.content_description = trimmedContent;
+    body.contents = trimmedContent;
+    body.content = trimmedContent;
+    body.shipment_contents = trimmedContent;
+    body.package_contents = trimmedContent;
+    body.items_description = trimmedContent;
+  }
+
+  if (payload.allow_exchange !== undefined) {
+    body.allow_exchange = payload.allow_exchange ? 1 : 0;
+    body.is_exchange = payload.allow_exchange ? 1 : 0;
+  }
+
+  if (payload.allow_open !== undefined) {
+    body.allow_open = payload.allow_open ? 1 : 0;
+    body.can_open = payload.allow_open ? 1 : 0;
+  }
+
+  if (typeof payload.dest_lat === 'number' && !Number.isNaN(payload.dest_lat)) {
+    body.dest_lat = Number(payload.dest_lat);
+  }
+  if (typeof payload.dest_lng === 'number' && !Number.isNaN(payload.dest_lng)) {
+    body.dest_lng = Number(payload.dest_lng);
+  }
+
+  createShipmentInFlight = true;
+  try {
+    const res = await apiRequest<Record<string, unknown>>('/client/create_shipment.php', {
+      method: 'POST',
+      body,
+    });
+    const data = (res.data as Record<string, unknown>) || res;
+    const shipment = (data.shipment as Record<string, unknown>) || data;
+
+    return {
+      id: str(shipment.id || shipment.shipment_id || data.id),
+      trackingNumber: str(
+        shipment.tracking_number ||
+          shipment.tracking_no ||
+          shipment.awb ||
+          data.tracking_number ||
+          res.tracking_number
+      ),
+      message: str(res.message, 'تم إنشاء الشحنة وإصدار البوليصة بنجاح'),
+    };
+  } finally {
+    createShipmentInFlight = false;
+  }
+}
+
+// 5. Live Tracking API
+export async function trackShipmentByNumber(trackingNumber: string): Promise<TrackResponse> {
+  const res = await apiRequest<Record<string, unknown>>('/client/track.php', {
+    method: 'GET',
+    params: { tracking_number: trackingNumber },
+  });
+  const data = (res.data as Record<string, unknown>) || res;
+  const shipmentObj = (data.shipment as Record<string, unknown>) || data;
+  const locObj =
+    (data.courier_location as Record<string, unknown>) ||
+    (data.location as Record<string, unknown>) ||
+    (shipmentObj.location as Record<string, unknown>) ||
+    null;
+
+  const statusId = num(shipmentObj.status_id ?? data.status_id, 1);
+  const statusLabel = str(
+    shipmentObj.status_name || shipmentObj.status_label || data.status_label || shipmentObj.status,
+    'قيد المتابعة'
+  );
+  const statusKey = mapStatusKey(statusId, statusLabel);
+  const mapLocation = parseMapLocation([data, shipmentObj, res], statusKey, statusLabel, statusId);
+
+  const lat = locObj ? num(locObj.lat ?? locObj.latitude, NaN) : NaN;
+  const lng = locObj ? num(locObj.lng ?? locObj.longitude, NaN) : NaN;
+  const legacyLocation =
+    !Number.isNaN(lat) && !Number.isNaN(lng) && (lat !== 0 || lng !== 0)
+      ? {
+          lat,
+          lng,
+          label: str(locObj?.address || locObj?.label || locObj?.zone, 'الموقع الحالي للمندوب'),
+          updatedAt: str(locObj?.updated_at || locObj?.time, ''),
+        }
+      : mapLocation.mode !== 'none' &&
+        typeof mapLocation.lat === 'number' &&
+        typeof mapLocation.lng === 'number'
+      ? {
+          lat: mapLocation.lat,
+          lng: mapLocation.lng,
+          label: mapLocation.label,
+          updatedAt: mapLocation.updatedAt,
+        }
+      : null;
+
+  return {
+    trackingNumber: str(
+      shipmentObj.tracking_number || data.tracking_number || trackingNumber
+    ),
+    statusId,
+    statusLabel,
+    customerName: str(shipmentObj.customer_name || shipmentObj.recipient_name, ''),
+    destination: str(
+      shipmentObj.address || shipmentObj.governorate_name || shipmentObj.area_name,
+      ''
+    ),
+    courierName: str(
+      shipmentObj.courier_name || data.courier_name || shipmentObj.driver_name,
+      ''
+    ),
+    courierPhone: str(
+      shipmentObj.courier_phone ||
+        data.courier_phone ||
+        shipmentObj.driver_phone ||
+        data.driver_phone ||
+        shipmentObj.delegate_phone ||
+        (data.courier as Record<string, unknown> | undefined)?.phone,
+      ''
+    ),
+    eta: str(shipmentObj.eta || data.eta, ''),
+    location: legacyLocation,
+    mapLocation,
+    timeline: mapTimeline(data.timeline || data.history || shipmentObj.timeline || []),
+  };
+}
+
+export async function fetchLiveMap(): Promise<LiveMapResponse> {
+  const res = await apiRequest<Record<string, unknown>>('/client/live_map.php', {
+    method: 'GET',
+  });
+  const data = (res.data as Record<string, unknown>) || res;
+  const currencySymbol = extractCurrencySymbol(
+    Array.isArray(data) ? null : data,
+    res
+  );
+
+  const rawCouriers =
+    (Array.isArray(data) ? data : null) ||
+    (data.couriers as unknown[]) ||
+    (data.drivers as unknown[]) ||
+    (data.delegates as unknown[]) ||
+    (data.markers as unknown[]) ||
+    (data.items as unknown[]) ||
+    (res.couriers as unknown[]) ||
+    [];
+
+  const rawShipments =
+    (data.shipments as unknown[]) ||
+    (data.orders as unknown[]) ||
+    (data.shipment_markers as unknown[]) ||
+    (res.shipments as unknown[]) ||
+    [];
+
+  const couriers: LiveMapCourier[] = Array.isArray(rawCouriers)
+    ? rawCouriers
+        .map((item, idx): LiveMapCourier | null => {
+          const obj = (item || {}) as Record<string, unknown>;
+          const loc = (obj.location as Record<string, unknown>) || obj;
+          const lat = num(loc.lat ?? loc.latitude ?? obj.lat ?? obj.latitude, NaN);
+          const lng = num(loc.lng ?? loc.longitude ?? obj.lng ?? obj.longitude, NaN);
+          if (Number.isNaN(lat) || Number.isNaN(lng) || (lat === 0 && lng === 0)) {
+            return null;
+          }
+
+          const rawShipList =
+            (obj.tracking_numbers as unknown[]) ||
+            (obj.shipments as unknown[]) ||
+            (obj.orders as unknown[]) ||
+            [];
+
+          const trackingNumbers = Array.isArray(rawShipList)
+            ? rawShipList
+                .map((s) =>
+                  typeof s === 'string'
+                    ? s
+                    : str(
+                        (s as Record<string, unknown>).tracking_number ||
+                          (s as Record<string, unknown>).tracking_no ||
+                          (s as Record<string, unknown>).awb ||
+                          (s as Record<string, unknown>).code
+                      )
+                )
+                .filter(Boolean)
+            : [];
+
+          const shipmentsCount = num(
+            obj.shipments_count ?? obj.orders_count ?? obj.count,
+            trackingNumbers.length
+          );
+
+          return {
+            id: str(obj.id || obj.courier_id || obj.driver_id, `courier-${idx}`),
+            name: str(obj.name || obj.courier_name || obj.driver_name || obj.delegate_name, 'مندوب توصيل'),
+            courierPhone: str(
+              obj.courier_phone ||
+                obj.driver_phone ||
+                obj.delegate_phone ||
+                obj.phone ||
+                obj.mobile,
+              ''
+            ),
+            lat,
+            lng,
+            updatedAt: str(obj.updated_at || obj.last_seen || loc.updated_at, ''),
+            statusId: num(obj.status_id, 0) || undefined,
+            statusLabel: str(obj.status_label || obj.status, 'نشط'),
+            shipmentsCount,
+            trackingNumbers,
+          };
+        })
+        .filter((c): c is LiveMapCourier => c !== null)
+    : [];
+
+  const shipments: Shipment[] = Array.isArray(rawShipments)
+    ? rawShipments.map((item) => mapShipment((item || {}) as Record<string, unknown>, currencySymbol))
+    : [];
+
+  return { couriers, shipments, currencySymbol };
+}
+
+// 6. Finance, Invoices & Profile API
+export async function fetchFinance(): Promise<FinanceResponse> {
+  const res = await apiRequest<Record<string, unknown>>('/client/finance.php', {
+    method: 'GET',
+  });
+  const data = (res.data as Record<string, unknown>) || res;
+  const summary = (data.summary as Record<string, unknown>) || data;
+  const currencySymbol = extractCurrencySymbol(summary, data, res);
+  const rawTx =
+    (data.transactions as unknown[]) ||
+    (data.ledger as unknown[]) ||
+    (data.statement as unknown[]) ||
+    [];
+
+  const transactions: FinanceTransaction[] = Array.isArray(rawTx)
+    ? rawTx.map((item, idx) => {
+        const obj = (item || {}) as Record<string, unknown>;
+        const amount = num(obj.amount ?? obj.value);
+        const typeStr = str(obj.type).toLowerCase();
+        const type: FinanceTransaction['type'] =
+          typeStr.includes('settlement') || typeStr.includes('payout')
+            ? 'settlement'
+            : amount < 0 || typeStr.includes('debit')
+            ? 'debit'
+            : 'credit';
+        return {
+          id: str(obj.id, `tx-${idx}`),
+          title: str(obj.title || obj.description || obj.notes, 'حركة مالية'),
+          subtitle: str(obj.status_label || obj.status || obj.reference, ''),
+          date: str(obj.created_at || obj.date, ''),
+          amount,
+          type,
+        };
+      })
+    : [];
+
+  return {
+    availableBalance: num(summary.available_balance ?? summary.balance ?? summary.wallet_balance),
+    pendingBalance: num(summary.pending_balance ?? summary.cod_pending ?? summary.under_collection),
+    totalCollected: num(summary.total_collected ?? summary.monthly_collected ?? summary.total_cod),
+    currencySymbol,
+    transactions,
+  };
+}
+
+export async function fetchInvoices(): Promise<InvoiceSummary[]> {
+  const res = await apiRequest<Record<string, unknown>>('/client/invoices.php', {
+    method: 'GET',
+  });
+  const data = (res.data as Record<string, unknown>) || res;
+  const currencySymbol = extractCurrencySymbol(
+    Array.isArray(data) ? null : data,
+    res
+  );
+  const rawList =
+    (Array.isArray(data) ? data : null) ||
+    (data.invoices as unknown[]) ||
+    (data.items as unknown[]) ||
+    [];
+
+  return rawList.map((item, idx) => {
+    const obj = (item || {}) as Record<string, unknown>;
+    return {
+      id: str(obj.id || obj.invoice_id, `inv-${idx}`),
+      invoiceNumber: str(obj.invoice_number || obj.code || obj.id, `#INV-${idx + 1}`),
+      date: str(obj.created_at || obj.date, ''),
+      status: str(obj.status_label || obj.status, 'صادرة'),
+      totalAmount: num(obj.total_amount ?? obj.net_amount ?? obj.amount),
+      shipmentsCount: num(obj.shipments_count ?? obj.items_count, 0),
+      currencySymbol: str(obj.currency_symbol || obj.currencySymbol, '') || currencySymbol,
+    };
+  });
+}
+
+export async function fetchInvoiceDetails(invoiceId: string): Promise<InvoiceDetail> {
+  const res = await apiRequest<Record<string, unknown>>('/client/invoices.php', {
+    method: 'GET',
+    params: { id: invoiceId },
+  });
+  const data = (res.data as Record<string, unknown>) || res;
+  const inv = (data.invoice as Record<string, unknown>) || data;
+  const currencySymbol = extractCurrencySymbol(inv, data, res);
+  const rawItems = (data.items as unknown[]) || (inv.items as unknown[]) || (data.shipments as unknown[]) || [];
+
+  return {
+    id: str(inv.id || invoiceId),
+    invoiceNumber: str(inv.invoice_number || inv.code || invoiceId),
+    date: str(inv.created_at || inv.date, ''),
+    status: str(inv.status_label || inv.status, 'صادرة'),
+    totalAmount: num(inv.total_amount ?? inv.net_amount ?? inv.amount),
+    shipmentsCount: num(inv.shipments_count, rawItems.length),
+    currencySymbol,
+    notes: str(inv.notes, ''),
+    items: rawItems.map((it) => {
+      const obj = (it || {}) as Record<string, unknown>;
+      return {
+        trackingNumber: str(obj.tracking_number || obj.awb || obj.code),
+        customerName: str(obj.customer_name || obj.recipient_name),
+        codAmount: num(obj.cod_amount ?? obj.shipment_value ?? obj.amount),
+        shippingFee: num(obj.shipping_fee ?? obj.delivery_fee),
+        netAmount: num(obj.net_amount ?? obj.total),
+      };
+    }),
+  };
+}
+
+export async function fetchProfile(): Promise<MerchantProfile> {
+  const res = await apiRequest<Record<string, unknown>>('/client/profile.php', {
+    method: 'GET',
+  });
+  const data = (res.data as Record<string, unknown>) || res;
+  const profileObj = (data.profile as Record<string, unknown>) || (data.client as Record<string, unknown>) || data;
+  const mapped = mapMerchantProfile(profileObj, data, res);
+  setStoredMerchant(mapped);
+  return mapped;
+}

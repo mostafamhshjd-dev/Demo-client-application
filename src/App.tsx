@@ -1,0 +1,309 @@
+import { CheckCheck } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { CreateOrderScreen } from './components/CreateOrderScreen';
+import { DashboardScreen } from './components/DashboardScreen';
+import { LiveFleetMapScreen } from './components/LiveFleetMapScreen';
+import { LiveTrackingScreen } from './components/LiveTrackingScreen';
+import { LoginScreen } from './components/LoginScreen';
+import { RegisterScreen } from './components/RegisterScreen';
+import { Shell } from './components/Shell';
+import { ShipmentsHubScreen } from './components/ShipmentsHubScreen';
+import { WalletAccountScreen } from './components/WalletAccountScreen';
+import {
+  ApiError,
+  fetchDashboard,
+  fetchProfile,
+  getStoredCurrencySymbol,
+  getStoredMerchant,
+  getStoredToken,
+  setUnauthorizedHandler,
+  syncTenantSlugFromUrl,
+} from './services/api';
+import { DashboardData, MerchantProfile, RouteId, Shipment } from './types/logistics';
+
+const EMPTY_MERCHANT: MerchantProfile = {
+  storeName: 'حساب التاجر',
+  ownerName: '',
+  branchName: 'الفرع الرئيسي',
+  phone: '',
+  availableBalance: 0,
+  pendingBalance: 0,
+  monthlyCollected: 0,
+};
+
+export default function App() {
+  const [activeRoute, setActiveRoute] = useState<RouteId>(() =>
+    getStoredToken() ? 'merchant-dashboard' : 'merchant-login'
+  );
+  const [previousRoute, setPreviousRoute] = useState<RouteId>('merchant-dashboard');
+  const [shipmentsHubScope, setShipmentsHubScope] = useState<'active' | 'returns'>('active');
+
+  const [isDarkMode, setIsDarkMode] = useState(true);
+  const [merchant, setMerchant] = useState<MerchantProfile>(
+    () => getStoredMerchant() || EMPTY_MERCHANT
+  );
+  const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
+  const [dashboardLoading, setDashboardLoading] = useState(false);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
+
+  const [selectedShipment, setSelectedShipment] = useState<Shipment | null>(null);
+  const [selectedShipmentId, setSelectedShipmentId] = useState<string | null>(null);
+  const [mapTrackingNumber, setMapTrackingNumber] = useState<string>('');
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+  }, []);
+
+  useEffect(() => {
+    syncTenantSlugFromUrl();
+  }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (isDarkMode) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [isDarkMode]);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = setTimeout(() => setToastMessage(null), 2600);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
+
+  // Global 401 Unauthorized redirect handler
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setDashboardData(null);
+      setSelectedShipment(null);
+      setSelectedShipmentId(null);
+      setMerchant(EMPTY_MERCHANT);
+      setActiveRoute('merchant-login');
+      showToast('انتهت صلاحية الجلسة، يرجى تسجيل الدخول مرة أخرى');
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [showToast]);
+
+  const loadDashboardAndProfile = useCallback(async () => {
+    if (!getStoredToken()) return;
+    setDashboardLoading(true);
+    setDashboardError(null);
+    try {
+      const [dashRes, profRes] = await Promise.allSettled([fetchDashboard(), fetchProfile()]);
+      if (dashRes.status === 'fulfilled') {
+        setDashboardData(dashRes.value);
+      } else {
+        const err = dashRes.reason;
+        setDashboardError(err instanceof ApiError ? err.message : 'تعذر تحميل بيانات لوحة التحكم');
+      }
+      if (profRes.status === 'fulfilled') {
+        setMerchant(profRes.value);
+      }
+    } finally {
+      setDashboardLoading(false);
+    }
+  }, []);
+
+  const isAuthenticatedView =
+    activeRoute !== 'merchant-login' && activeRoute !== 'merchant-register';
+
+  useEffect(() => {
+    if (isAuthenticatedView && getStoredToken()) {
+      void loadDashboardAndProfile();
+    }
+  }, [isAuthenticatedView, loadDashboardAndProfile]);
+
+  const navigateTo = (route: RouteId) => {
+    if (route !== 'shipment-live-tracking') {
+      setPreviousRoute(activeRoute === 'shipment-live-tracking' ? previousRoute : activeRoute);
+    }
+    if (route === 'shipments-hub' && activeRoute !== 'merchant-dashboard') {
+      setShipmentsHubScope('active');
+    }
+    setActiveRoute(route);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleCopyAwb = (awb: string) => {
+    navigator.clipboard?.writeText(awb).catch(() => {});
+    showToast(`تم نسخ رقم البوليصة: ${awb}`);
+  };
+
+  const handleTrackShipment = (shipment: Shipment) => {
+    setPreviousRoute(activeRoute);
+    setSelectedShipment(shipment);
+    setSelectedShipmentId(shipment.id);
+    setActiveRoute('shipment-live-tracking');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleToggleTheme = useCallback(() => {
+    setIsDarkMode((d) => !d);
+  }, []);
+
+  const handleMerchantLoaded = useCallback((prof: MerchantProfile) => {
+    setMerchant(prof);
+  }, []);
+
+  const handleWalletLogout = useCallback(() => {
+    setDashboardData(null);
+    setSelectedShipment(null);
+    setSelectedShipmentId(null);
+    setMerchant(EMPTY_MERCHANT);
+    showToast('تم تسجيل الخروج من الجلسة بأمان');
+    setActiveRoute('merchant-login');
+  }, [showToast]);
+
+  if (activeRoute === 'merchant-login') {
+    return (
+      <>
+        <LoginScreen
+          onLoginSuccess={(loggedInMerchant) => {
+            setMerchant(loggedInMerchant);
+            setActiveRoute('merchant-dashboard');
+            void loadDashboardAndProfile();
+          }}
+          onGoToRegister={() => {
+            setActiveRoute('merchant-register');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onShowToast={showToast}
+        />
+        {toastMessage && (
+          <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2.5 rounded-full bg-inverse-surface text-inverse-on-surface shadow-2xl text-xs font-semibold whitespace-nowrap">
+            <CheckCheck className="w-4 h-4 text-secondary shrink-0" />
+            <span>{toastMessage}</span>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  if (activeRoute === 'merchant-register') {
+    return (
+      <>
+        <RegisterScreen
+          onGoToLogin={() => {
+            setActiveRoute('merchant-login');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onShowToast={showToast}
+        />
+        {toastMessage && (
+          <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2.5 rounded-full bg-inverse-surface text-inverse-on-surface shadow-2xl text-xs font-semibold whitespace-nowrap">
+            <CheckCheck className="w-4 h-4 text-secondary shrink-0" />
+            <span>{toastMessage}</span>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  const activeCurrency =
+    dashboardData?.currencySymbol || merchant.currencySymbol || getStoredCurrencySymbol();
+
+  if (activeRoute === 'shipment-live-tracking' && selectedShipmentId) {
+    return (
+      <>
+        <LiveTrackingScreen
+          shipmentId={selectedShipmentId}
+          initialShipment={selectedShipment}
+          currencySymbol={activeCurrency}
+          onBack={() => setActiveRoute(previousRoute)}
+          onCopyAwb={handleCopyAwb}
+          onExpandMap={(trackingNumber) => {
+            setMapTrackingNumber(trackingNumber);
+            setActiveRoute('live-fleet-map');
+          }}
+          onShipmentUpdated={() => void loadDashboardAndProfile()}
+          onShowToast={showToast}
+        />
+        {toastMessage && (
+          <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2.5 rounded-full bg-inverse-surface text-inverse-on-surface shadow-2xl text-xs font-semibold whitespace-nowrap">
+            <CheckCheck className="w-4 h-4 text-secondary shrink-0" />
+            <span>{toastMessage}</span>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <Shell
+      activeRoute={activeRoute}
+      onNavigate={navigateTo}
+      merchant={merchant}
+      onRefresh={() => void loadDashboardAndProfile()}
+      toastMessage={toastMessage}
+    >
+      {activeRoute === 'merchant-dashboard' && (
+        <DashboardScreen
+          merchant={merchant}
+          data={dashboardData}
+          loading={dashboardLoading}
+          error={dashboardError}
+          onRetry={() => void loadDashboardAndProfile()}
+          onNavigate={navigateTo}
+          onTrackShipment={handleTrackShipment}
+          onReviewReturns={() => {
+            setShipmentsHubScope('returns');
+            navigateTo('shipments-hub');
+          }}
+          onRequestPayout={() => navigateTo('merchant-wallet-account')}
+        />
+      )}
+
+      {activeRoute === 'shipments-hub' && (
+        <ShipmentsHubScreen
+          initialScope={shipmentsHubScope}
+          onCopyAwb={handleCopyAwb}
+          onTrackShipment={handleTrackShipment}
+          onNavigate={navigateTo}
+          onShowToast={showToast}
+        />
+      )}
+
+      {activeRoute === 'create-dispatch-order' && (
+        <CreateOrderScreen
+          currencySymbol={activeCurrency}
+          onShipmentCreated={({ id }) => {
+            void loadDashboardAndProfile();
+            if (id) {
+              setSelectedShipment(null);
+              setSelectedShipmentId(id);
+              setPreviousRoute('shipments-hub');
+              setActiveRoute('shipment-live-tracking');
+            } else {
+              navigateTo('shipments-hub');
+            }
+          }}
+          onShowToast={showToast}
+        />
+      )}
+
+      {activeRoute === 'live-fleet-map' && (
+        <LiveFleetMapScreen
+          recentShipments={dashboardData?.recentShipments || []}
+          initialTrackingNumber={mapTrackingNumber}
+          currencySymbol={activeCurrency}
+          onShowToast={showToast}
+        />
+      )}
+
+      {activeRoute === 'merchant-wallet-account' && (
+        <WalletAccountScreen
+          merchant={merchant}
+          isDarkMode={isDarkMode}
+          onToggleTheme={handleToggleTheme}
+          onMerchantLoaded={handleMerchantLoaded}
+          onLogout={handleWalletLogout}
+          onNavigate={navigateTo}
+          onShowToast={showToast}
+        />
+      )}
+    </Shell>
+  );
+}
