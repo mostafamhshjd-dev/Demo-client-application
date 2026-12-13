@@ -4,7 +4,6 @@ import {
   AlertCircle,
   AtSign,
   BadgeCheck,
-  Building2,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -34,7 +33,6 @@ import {
   fetchRegistrationMeta,
   getStoredTenantSlug,
   registerMerchant,
-  setStoredTenantSlug,
 } from '../services/api';
 import {
   BranchOption,
@@ -47,8 +45,9 @@ import { createPickerPinIcon } from '../utils/mapMarkers';
 import { SafeImage } from './SafeImage';
 
 interface RegisterScreenProps {
+  tenantSlug?: string;
   branding?: TenantBranding | null;
-  onTenantSlugChange?: (slug: string) => void;
+  brandingLoading?: boolean;
   onGoToLogin: () => void;
   onShowToast: (msg: string) => void;
 }
@@ -109,19 +108,19 @@ function getPasswordStrength(pw: string): {
 }
 
 export const RegisterScreen: React.FC<RegisterScreenProps> = ({
+  tenantSlug,
   branding,
-  onTenantSlugChange,
+  brandingLoading = false,
   onGoToLogin,
   onShowToast,
 }) => {
-  // Company code & scoped metadata from server
-  const [tenantSlug, setTenantSlug] = useState(() => getStoredTenantSlug());
-  const tenantInputRef = useRef<HTMLInputElement | null>(null);
-  const isInitialMetaMountRef = useRef(true);
+  // Silent company code & scoped metadata from server
+  const activeTenantSlug = (tenantSlug || branding?.slug || getStoredTenantSlug()).trim();
+  const displayBrandName =
+    branding?.name || (brandingLoading ? 'جاري التحميل...' : 'بوابة التاجر');
   const [governorates, setGovernorates] = useState<GovernorateOption[]>([]);
   const [branches, setBranches] = useState<BranchOption[]>([]);
   const [metaLoading, setMetaLoading] = useState(false);
-  const [metaLoadedForCode, setMetaLoadedForCode] = useState('');
 
   // Required Fields
   const [fullName, setFullName] = useState('');
@@ -156,34 +155,26 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   const [registrationResult, setRegistrationResult] = useState<RegistrationResult | null>(null);
 
   useEffect(() => {
-    const cleanCode = tenantSlug.trim();
-    const isInitial = isInitialMetaMountRef.current;
-    isInitialMetaMountRef.current = false;
-
-    if (!cleanCode) {
+    if (!activeTenantSlug) {
       setGovernorates([]);
       setBranches([]);
       setGovernorateId('');
       setRequestedBranchId('');
-      setMetaLoadedForCode('');
       setMetaLoading(false);
       return;
     }
 
     const controller = new AbortController();
     let mounted = true;
-    const delayMs = isInitial ? 0 : 400;
+    setMetaLoading(true);
 
-    const timer = window.setTimeout(async () => {
-      setMetaLoading(true);
-      try {
-        const meta = await fetchRegistrationMeta(cleanCode, controller.signal);
+    fetchRegistrationMeta(activeTenantSlug, controller.signal)
+      .then((meta) => {
         if (!mounted) return;
         setGovernorates(meta.governorates);
         setBranches(meta.branches);
-        setMetaLoadedForCode(cleanCode);
-        setErrorMsg((prev) => (prev === 'اكتب كود الشركة' ? null : prev));
-      } catch (err) {
+      })
+      .catch((err) => {
         if (!mounted || (err instanceof DOMException && err.name === 'AbortError')) {
           return;
         }
@@ -191,22 +182,16 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         setBranches([]);
         setGovernorateId('');
         setRequestedBranchId('');
-        setMetaLoadedForCode('');
-        if (err instanceof ApiError && err.status === 422) {
-          setErrorMsg('اكتب كود الشركة');
-          tenantInputRef.current?.focus();
-        }
-      } finally {
+      })
+      .finally(() => {
         if (mounted) setMetaLoading(false);
-      }
-    }, delayMs);
+      });
 
     return () => {
       mounted = false;
-      window.clearTimeout(timer);
       controller.abort();
     };
-  }, [tenantSlug]);
+  }, [activeTenantSlug]);
 
   const parsedLat = parseFloat(latInput);
   const parsedLng = parseFloat(lngInput);
@@ -362,10 +347,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     e.preventDefault();
     setErrorMsg(null);
 
-    const cleanTenantSlug = tenantSlug.trim();
-    if (!cleanTenantSlug) {
-      setErrorMsg('اكتب كود الشركة');
-      tenantInputRef.current?.focus();
+    if (!activeTenantSlug) {
+      setErrorMsg('يرجى فتح التطبيق من الرابط الرسمي المُرسل من الشركة.');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -388,7 +371,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     setIsSubmitting(true);
     try {
       const res = await registerMerchant({
-        tenant_slug: cleanTenantSlug,
+        tenant_slug: activeTenantSlug,
         account_type: 'client',
         full_name: fullName.trim(),
         company_name: companyName.trim(),
@@ -406,12 +389,6 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
       setRegistrationResult(res);
       onShowToast('تم إرسال طلب تسجيل التاجر بنجاح');
     } catch (err) {
-      if (err instanceof ApiError && err.status === 422) {
-        setErrorMsg('اكتب كود الشركة');
-        tenantInputRef.current?.focus();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-        return;
-      }
       const msg =
         err instanceof ApiError
           ? err.message
@@ -437,7 +414,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
           <div className="space-y-2">
             <div className="inline-flex items-center gap-1.5 text-xs font-bold text-secondary">
               <BadgeCheck className="w-4 h-4" />
-              <span>{branding?.name || 'WebStack Client'}</span>
+              <span>{branding?.name || 'بوابة التاجر'}</span>
             </div>
             <h1 className="text-xl font-bold text-on-surface">
               تم استلام طلبك — الحساب قيد المراجعة
@@ -499,19 +476,15 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
             <SafeImage
               src={branding?.logoUrl || ASSETS.webstackLogo}
               fallbackSrc={ASSETS.webstackLogo}
-              alt={branding?.name || 'WebStack'}
+              alt={displayBrandName}
               className="w-6 h-6 rounded-md object-contain bg-white p-0.5"
               fallbackIcon="local_shipping"
             />
-            <span
-              className={`text-xs font-bold text-on-surface ${
-                branding?.name ? '' : 'font-telemetry'
-              }`}
-            >
-              {branding?.name || 'WebStack'}
+            <span className="text-xs font-bold text-on-surface">
+              {displayBrandName}
             </span>
             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-secondary/15 text-secondary">
-              Client
+              بوابة التاجر
             </span>
           </div>
 
@@ -532,6 +505,32 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
           </p>
         </div>
 
+        {!activeTenantSlug ? (
+          <div className="bg-surface-container rounded-2xl p-6 shadow-md space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-tertiary/15 text-tertiary shrink-0">
+                <Link2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-base font-bold text-on-surface">
+                  الرابط الرسمي للشركة مطلوب
+                </h2>
+                <p className="text-xs text-on-surface-variant leading-relaxed">
+                  يرجى فتح التطبيق من الرابط الرسمي المُرسل من الشركة الخاصة بك لإتمام تسجيل حساب التاجر.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onGoToLogin}
+              className="w-full h-11 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>العودة إلى صفحة الدخول</span>
+            </button>
+          </div>
+        ) : (
+          <>
         {/* Server / Validation Error Banner */}
         {errorMsg && (
           <div
@@ -557,35 +556,6 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Company Code (tenant_slug) */}
-              <div className="flex flex-col gap-1.5 md:col-span-2">
-                <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1">
-                  <span>كود الشركة</span>
-                  <span className="text-error font-bold">*</span>
-                </label>
-                <div className="relative flex items-center bg-surface-container-lowest rounded-lg focus-within:ring-2 focus-within:ring-primary/40" dir="ltr">
-                  <input
-                    ref={tenantInputRef}
-                    type="text"
-                    autoComplete="organization"
-                    value={tenantSlug}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setTenantSlug(val);
-                      setStoredTenantSlug(val);
-                      onTenantSlugChange?.(val);
-                      setGovernorates([]);
-                      setBranches([]);
-                      setGovernorateId('');
-                      setRequestedBranchId('');
-                      setMetaLoadedForCode('');
-                    }}
-                    placeholder="أدخل كود الشركة (مثال: company-slug)"
-                    className="w-full bg-transparent px-3 py-3 pr-10 text-sm font-telemetry text-on-surface placeholder:text-outline focus:outline-none text-left"
-                  />
-                  <Building2 className="w-4 h-4 absolute right-3 text-primary pointer-events-none" />
-                </div>
-              </div>
 
               {/* Full Name */}
               <div className="flex flex-col gap-1.5">
@@ -745,7 +715,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
               <h2 className="text-base font-bold text-on-surface">بيانات العنوان والفرع</h2>
             </div>
 
-            {tenantSlug.trim().length > 0 && (metaLoading || metaLoadedForCode === tenantSlug.trim()) ? (
+            {(metaLoading || governorates.length > 0 || branches.length > 0) && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Governorate (Optional, fetched from API) */}
                 <div className="flex flex-col gap-1.5">
@@ -801,10 +771,6 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                     <ChevronDown className="w-5 h-5 absolute left-3 top-3 text-on-surface-variant pointer-events-none" />
                   </div>
                 </div>
-              </div>
-            ) : (
-              <div className="bg-surface-container-lowest/70 rounded-lg px-3 py-2.5 text-xs text-on-surface-variant">
-                أدخل كود الشركة أعلاه لعرض المحافظات والفروع المتاحة.
               </div>
             )}
 
@@ -994,10 +960,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
             />
             <span className="text-xs text-on-surface-variant leading-relaxed">
               أوافق على شروط الاستخدام وميثاق الخدمة وسياسة الخصوصية المعتمدة لدى{' '}
-              <strong
-                className={`text-on-surface ${branding?.name ? '' : 'font-telemetry'}`}
-              >
-                {branding?.name || 'WebStack'}
+              <strong className="text-on-surface">
+                {branding?.name || 'الشركة'}
               </strong>
               ، وأقر بصحة بيانات المتجر والموقع الجغرافي.
             </span>
@@ -1034,6 +998,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
             </button>
           </div>
         </form>
+          </>
+        )}
       </main>
     </div>
   );

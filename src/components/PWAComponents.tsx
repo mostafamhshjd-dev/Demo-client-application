@@ -35,7 +35,7 @@ export const PWAInstallRow: React.FC<PWAInstallRowProps> = ({ appName }) => {
           </div>
           <div className="flex flex-col">
             <span className="text-xs font-bold text-on-surface">
-              تثبيت تطبيق {appName || 'WebStack Client'}
+              تثبيت تطبيق {appName || 'بوابة التاجر'}
             </span>
             <span className="text-[11px] text-on-surface-variant">
               تشغيل سريع كتطبيق مستقل على الجهاز

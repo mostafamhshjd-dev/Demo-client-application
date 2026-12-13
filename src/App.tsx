@@ -1,5 +1,5 @@
 import { CheckCheck } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { CreateOrderScreen } from './components/CreateOrderScreen';
 import { DashboardScreen } from './components/DashboardScreen';
 import { LiveFleetMapScreen } from './components/LiveFleetMapScreen';
@@ -56,7 +56,7 @@ export default function App() {
   const [tenantBranding, setTenantBranding] = useState<TenantBranding | null>(() =>
     getStoredTenantBranding(syncTenantSlugFromUrl() || getStoredTenantSlug())
   );
-  const isInitialBrandingMountRef = useRef(true);
+  const [brandingLoading, setBrandingLoading] = useState(false);
 
   const [merchant, setMerchant] = useState<MerchantProfile>(
     () => getStoredMerchant() || EMPTY_MERCHANT
@@ -74,29 +74,24 @@ export default function App() {
     setToastMessage(msg);
   }, []);
 
-  const handleTenantSlugChange = useCallback((slug: string) => {
-    setActiveTenantSlug(slug);
-  }, []);
-
-  // Fetch and cache dynamic tenant branding on boot (?c=CODE) and when slug changes
+  // Fetch and cache dynamic tenant branding immediately on boot (?c=CODE) or slug update
   useEffect(() => {
     const cleanSlug = activeTenantSlug.trim();
-    const isInitial = isInitialBrandingMountRef.current;
-    isInitialBrandingMountRef.current = false;
 
     if (!cleanSlug) {
       setTenantBranding(null);
+      setBrandingLoading(false);
       return;
     }
 
     const cached = getStoredTenantBranding(cleanSlug);
     setTenantBranding(cached);
+    setBrandingLoading(true);
 
     const controller = new AbortController();
     let mounted = true;
-    const delayMs = isInitial ? 0 : 350;
 
-    const timer = window.setTimeout(async () => {
+    (async () => {
       try {
         const fresh = await fetchTenantBranding(cleanSlug, controller.signal);
         if (mounted && fresh) {
@@ -104,12 +99,15 @@ export default function App() {
         }
       } catch {
         // Keep cached branding or fallback gracefully
+      } finally {
+        if (mounted) {
+          setBrandingLoading(false);
+        }
       }
-    }, delayMs);
+    })();
 
     return () => {
       mounted = false;
-      window.clearTimeout(timer);
       controller.abort();
     };
   }, [activeTenantSlug]);
@@ -123,7 +121,7 @@ export default function App() {
 
     const nextTitle = tenantBranding?.name
       ? `${tenantBranding.name} — بوابة التاجر`
-      : 'WebStack Client — منصة الإرسال اللوجستية';
+      : 'بوابة التاجر اللوجستية';
     document.title = nextTitle;
 
     const ogTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]');
@@ -135,7 +133,7 @@ export default function App() {
       'meta[name="apple-mobile-web-app-title"]'
     );
     if (appleTitle) {
-      appleTitle.content = tenantBranding?.appName || tenantBranding?.name || 'WebStack';
+      appleTitle.content = tenantBranding?.appName || tenantBranding?.name || 'بوابة التاجر';
     }
 
     const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
@@ -270,8 +268,9 @@ export default function App() {
     return (
       <>
         <LoginScreen
+          tenantSlug={activeTenantSlug}
           branding={tenantBranding}
-          onTenantSlugChange={handleTenantSlugChange}
+          brandingLoading={brandingLoading}
           onLoginSuccess={(loggedInMerchant) => {
             setMerchant(loggedInMerchant);
             const resolvedSlug = loggedInMerchant.tenantSlug || getStoredTenantSlug();
@@ -305,8 +304,9 @@ export default function App() {
     return (
       <>
         <RegisterScreen
+          tenantSlug={activeTenantSlug}
           branding={tenantBranding}
-          onTenantSlugChange={handleTenantSlugChange}
+          brandingLoading={brandingLoading}
           onGoToLogin={() => {
             setActiveRoute('merchant-login');
             window.scrollTo({ top: 0, behavior: 'smooth' });

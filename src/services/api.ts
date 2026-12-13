@@ -28,19 +28,26 @@ import {
   TrackResponse,
 } from '../types/logistics';
 
-const isProductionHost =
-  typeof window !== 'undefined' &&
-  window.location.hostname === 'shipping-system.codix.uk';
-
-const envApiBaseUrl = (import.meta.env.VITE_API_BASE_URL || '')
+const rawEnvApiBaseUrl = (import.meta.env.VITE_API_BASE_URL || '')
   .trim()
   .replace(/\/+$/, '');
 
-export const API_BASE_URL = envApiBaseUrl
-  ? envApiBaseUrl
-  : isProductionHost
-  ? '/api/v1'
-  : 'https://shipping-system.codix.uk/api/v1';
+const envApiBaseUrl = (() => {
+  if (!rawEnvApiBaseUrl) return '';
+  if (/^https?:\/\//i.test(rawEnvApiBaseUrl)) {
+    try {
+      const parsed = new URL(rawEnvApiBaseUrl);
+      if (!parsed.pathname || parsed.pathname === '/') {
+        return `${parsed.origin}/api/v1`;
+      }
+    } catch {
+      // keep raw value
+    }
+  }
+  return rawEnvApiBaseUrl;
+})();
+
+export const API_BASE_URL = envApiBaseUrl || '/api/v1';
 
 export const API_ORIGIN = (() => {
   if (/^https?:\/\//i.test(API_BASE_URL)) {
@@ -53,14 +60,17 @@ export const API_ORIGIN = (() => {
   if (typeof window !== 'undefined') {
     return window.location.origin;
   }
-  return 'https://shipping-system.codix.uk';
+  return '';
 })();
 
-export const PRINT_SHIPMENT_BASE_URL = envApiBaseUrl
-  ? `${API_ORIGIN}/client/print_shipments.php`
-  : isProductionHost
-  ? '/client/print_shipments.php'
-  : 'https://shipping-system.codix.uk/client/print_shipments.php';
+export const PRINT_SHIPMENT_BASE_URL =
+  envApiBaseUrl && /^https?:\/\//i.test(envApiBaseUrl)
+    ? `${API_ORIGIN}/client/print_shipments.php`
+    : '/client/print_shipments.php';
+
+export const DEFAULT_TENANT_SLUG = (
+  import.meta.env.VITE_DEFAULT_TENANT_SLUG || ''
+).trim();
 
 const TOKEN_KEY = 'webstack_client_token';
 const MERCHANT_KEY = 'webstack_client_merchant';
@@ -78,9 +88,10 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
 
 export function getStoredTenantSlug(): string {
   try {
-    return (localStorage.getItem(TENANT_KEY) || '').trim();
+    const stored = (localStorage.getItem(TENANT_KEY) || '').trim();
+    return stored || DEFAULT_TENANT_SLUG;
   } catch {
-    return '';
+    return DEFAULT_TENANT_SLUG;
   }
 }
 
@@ -98,17 +109,36 @@ export function setStoredTenantSlug(slug: string) {
 }
 
 export function syncTenantSlugFromUrl(): string | null {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined') {
+    return DEFAULT_TENANT_SLUG || null;
+  }
   try {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('c')?.trim();
     if (code) {
-      const prevSlug = getStoredTenantSlug();
+      let prevSlug = '';
+      try {
+        prevSlug = (localStorage.getItem(TENANT_KEY) || '').trim();
+      } catch {
+        prevSlug = '';
+      }
       if (prevSlug && prevSlug !== code) {
         clearAuthSession();
       }
       setStoredTenantSlug(code);
       return code;
+    }
+    if (DEFAULT_TENANT_SLUG) {
+      let stored = '';
+      try {
+        stored = (localStorage.getItem(TENANT_KEY) || '').trim();
+      } catch {
+        stored = '';
+      }
+      if (!stored) {
+        setStoredTenantSlug(DEFAULT_TENANT_SLUG);
+      }
+      return stored || DEFAULT_TENANT_SLUG;
     }
   } catch {
     // ignore URL parsing errors
@@ -283,7 +313,7 @@ function buildGetUrl(path: string, params?: Record<string, string | number | und
   const fullPath = `${API_BASE_URL}${cleanPath}`;
   const isAbsolute = /^https?:\/\//i.test(fullPath);
   const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://shipping-system.codix.uk';
+    typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
   const url = isAbsolute ? new URL(fullPath) : new URL(fullPath, origin);
 
   if (params) {
@@ -905,6 +935,19 @@ function extractTenantSlug(
   return undefined;
 }
 
+function firstInOrderedContainers(
+  containers: Array<Record<string, unknown>>,
+  keys: string[]
+): string | undefined {
+  for (const container of containers) {
+    for (const key of keys) {
+      const val = nonEmptyStr(container[key]);
+      if (val) return val;
+    }
+  }
+  return undefined;
+}
+
 function extractTenantBrandingFromContainers(
   fallbackSlug?: string,
   ...containers: Array<Record<string, unknown> | null | undefined>
@@ -927,62 +970,64 @@ function extractTenantBrandingFromContainers(
   );
 
   const slug =
-    nonEmptyStr(
-      ...ordered.flatMap((c) => [c.slug, c.tenant_slug, c.tenantSlug, c.code]),
-      fallbackSlug
-    ) || '';
+    firstInOrderedContainers(ordered, ['slug', 'tenant_slug', 'tenantSlug', 'code']) ||
+    fallbackSlug ||
+    '';
 
   const name =
-    nonEmptyStr(
-      ...ordered.flatMap((c) => [
-        c.app_name,
-        c.appName,
-        c.display_name,
-        c.company_name,
-        c.companyName,
-        c.brand_name,
-        c.name,
-        c.title,
-      ])
-    ) || '';
+    firstInOrderedContainers(ordered, [
+      'name',
+      'company_name',
+      'companyName',
+      'display_name',
+      'brand_name',
+      'app_name',
+      'appName',
+      'title',
+    ]) || '';
 
-  const appName = nonEmptyStr(
-    ...ordered.flatMap((c) => [c.app_name, c.appName, c.short_name, c.name])
-  );
+  const appName = firstInOrderedContainers(ordered, [
+    'app_name',
+    'appName',
+    'short_name',
+    'name',
+  ]);
 
-  const rawLogoUrl = nonEmptyStr(
-    ...ordered.flatMap((c) => [
-      c.logo_url,
-      c.logoUrl,
-      c.company_logo_url,
-      c.company_logo,
-      c.logo,
-      c.icon_url,
-      c.iconUrl,
-      c.icon,
-    ])
-  );
+  const rawLogoUrl = firstInOrderedContainers(ordered, [
+    'logo_url',
+    'logoUrl',
+    'company_logo_url',
+    'company_logo',
+    'logo',
+    'icon_url',
+    'iconUrl',
+    'icon',
+  ]);
 
-  const rawApkUrl = nonEmptyStr(
-    ...ordered.flatMap((c) => [
-      c.apk_url,
-      c.apkUrl,
-      c.android_apk_url,
-      c.androidApkUrl,
-      c.download_url,
-      c.downloadUrl,
-    ])
-  );
+  const rawApkUrl = firstInOrderedContainers(ordered, [
+    'apk_url',
+    'apkUrl',
+    'android_apk_url',
+    'androidApkUrl',
+    'download_url',
+    'downloadUrl',
+  ]);
 
-  const primaryColor = nonEmptyStr(
-    ...ordered.flatMap((c) => [c.primary_color, c.primaryColor, c.theme_color, c.themeColor])
-  );
-  const currencySymbol = nonEmptyStr(
-    ...ordered.flatMap((c) => [c.currency_symbol, c.currencySymbol])
-  );
-  const supportPhone = nonEmptyStr(
-    ...ordered.flatMap((c) => [c.support_phone, c.supportPhone, c.hotline])
-  );
+  const primaryColor = firstInOrderedContainers(ordered, [
+    'primary_color',
+    'primaryColor',
+    'theme_color',
+    'themeColor',
+  ]);
+  const currencySymbol = firstInOrderedContainers(ordered, [
+    'currency_symbol',
+    'currencySymbol',
+  ]);
+  const supportPhone = firstInOrderedContainers(ordered, [
+    'support_phone',
+    'supportPhone',
+    'hotline',
+  ]);
 
   const logoUrl = sanitizeExternalAssetUrl(rawLogoUrl);
   const apkUrl = sanitizeExternalAssetUrl(rawApkUrl);
@@ -1009,7 +1054,19 @@ function mapMerchantProfile(
 ): MerchantProfile {
   const currencySymbol = extractCurrencySymbol(raw, ...extraContainers);
   const tenantSlug = extractTenantSlug(raw, ...extraContainers);
-  const branding = extractTenantBrandingFromContainers(tenantSlug, raw, ...extraContainers);
+  const brandingContainers = [raw, ...extraContainers]
+    .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+    .flatMap((c) => {
+      const list: Array<Record<string, unknown>> = [];
+      if (c.branding && typeof c.branding === 'object') {
+        list.push(c.branding as Record<string, unknown>);
+      }
+      if (c.tenant && typeof c.tenant === 'object') {
+        list.push(c.tenant as Record<string, unknown>);
+      }
+      return list;
+    });
+  const branding = extractTenantBrandingFromContainers(tenantSlug, ...brandingContainers);
   return {
     storeName: str(
       raw.store_name || raw.company_name || raw.business_name || raw.name || raw.username,

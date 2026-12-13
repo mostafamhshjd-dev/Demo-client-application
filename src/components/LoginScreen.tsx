@@ -1,12 +1,12 @@
 import {
   AlertCircle,
-  Building2,
   Clock,
   Eye,
   EyeOff,
   Headphones,
   IdCard,
   KeyRound,
+  Link2,
   Lock,
   LogIn,
   RefreshCw,
@@ -16,41 +16,45 @@ import {
   Truck,
   UserPlus,
 } from 'lucide-react';
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { ASSETS } from '../data/assets';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   ApiError,
   getStoredTenantSlug,
   loginMerchant,
-  setStoredTenantSlug,
 } from '../services/api';
 import { MerchantProfile, TenantBranding } from '../types/logistics';
 import { SafeImage } from './SafeImage';
 
 interface LoginScreenProps {
+  tenantSlug?: string;
   branding?: TenantBranding | null;
-  onTenantSlugChange?: (slug: string) => void;
+  brandingLoading?: boolean;
   onLoginSuccess: (merchant: MerchantProfile) => void;
   onGoToRegister: () => void;
   onShowToast: (msg: string) => void;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
+  tenantSlug,
   branding,
-  onTenantSlugChange,
+  brandingLoading = false,
   onLoginSuccess,
   onGoToRegister,
   onShowToast,
 }) => {
   const { isInstalled } = usePWAInstall();
-  const [tenantSlug, setTenantSlug] = useState(() => getStoredTenantSlug());
+  const activeTenantSlug = (tenantSlug || branding?.slug || getStoredTenantSlug()).trim();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const tenantInputRef = useRef<HTMLInputElement | null>(null);
+
+  const displayBrandName =
+    branding?.name ||
+    (brandingLoading ? 'جاري تحميل بيانات الشركة...' : 'بوابة التاجر اللوجستية');
 
   const isPendingError =
     !!errorMsg &&
@@ -64,10 +68,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     e.preventDefault();
     setErrorMsg(null);
 
-    const cleanTenantSlug = tenantSlug.trim();
-    if (!cleanTenantSlug) {
-      setErrorMsg('اكتب كود الشركة');
-      tenantInputRef.current?.focus();
+    if (!activeTenantSlug) {
+      setErrorMsg('يرجى فتح التطبيق من الرابط الرسمي المُرسل من الشركة.');
       return;
     }
 
@@ -81,16 +83,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       const { merchant } = await loginMerchant(
         username.trim(),
         password,
-        cleanTenantSlug
+        activeTenantSlug
       );
       onShowToast(`مرحباً بك، ${merchant.storeName}`);
       onLoginSuccess(merchant);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 422) {
-        setErrorMsg('اكتب كود الشركة');
-        tenantInputRef.current?.focus();
-        return;
-      }
       const msg =
         err instanceof ApiError
           ? err.message
@@ -120,7 +117,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <SafeImage
                 src={branding?.logoUrl || ASSETS.webstackLogo}
                 fallbackSrc={ASSETS.webstackLogo}
-                alt={branding?.name || 'WebStack Client'}
+                alt={displayBrandName}
                 className="w-16 h-16 object-contain relative z-10"
                 fallbackIcon="local_shipping"
               />
@@ -130,7 +127,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </div>
           </div>
           <h1 className="text-2xl font-bold text-on-surface mb-1">
-            {branding?.name || 'WebStack Client'}
+            {displayBrandName}
           </h1>
           <p className="text-sm text-on-surface-variant">
             بوابة التجار والمرسلين المعتمدة لإدارة وتوجيه الشحنات
@@ -147,51 +144,44 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <span className="text-xs text-primary font-semibold">جلسة آمنة</span>
           </div>
 
-          {errorMsg && (
+          {!activeTenantSlug ? (
             <div
               role="alert"
-              className={`p-3 rounded-lg text-xs font-semibold flex items-start gap-2 ${
-                isPendingError
-                  ? 'bg-tertiary-container/40 border border-tertiary/30 text-tertiary'
-                  : 'bg-error-container/30 text-error'
-              }`}
+              className="p-4 rounded-xl bg-tertiary-container/35 border border-tertiary/30 text-right flex items-start gap-3"
             >
-              {isPendingError ? (
-                <Clock className="w-4 h-4 shrink-0 mt-0.5" />
-              ) : (
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              )}
-              <span className="leading-relaxed">{errorMsg}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1.5">
-                <Building2 className="w-4 h-4 text-primary" />
-                <span>كود الشركة</span>
-              </label>
-              <div className="relative flex items-center bg-surface-container-lowest rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-primary/40">
-                <input
-                  ref={tenantInputRef}
-                  type="text"
-                  autoComplete="organization"
-                  dir="ltr"
-                  value={tenantSlug}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setTenantSlug(val);
-                    setStoredTenantSlug(val);
-                    onTenantSlugChange?.(val);
-                  }}
-                  placeholder="أدخل كود الشركة (مثال: company-slug)"
-                  className="w-full bg-transparent px-3 py-3 text-sm font-telemetry text-on-surface placeholder:text-outline focus:outline-none text-left"
-                />
-                <div className="pl-3 pr-1 text-on-surface-variant flex items-center">
-                  <Building2 className="w-5 h-5" />
-                </div>
+              <div className="p-2 rounded-lg bg-tertiary/15 text-tertiary shrink-0">
+                <Link2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-on-surface">
+                  الرابط الرسمي للشركة مطلوب
+                </p>
+                <p className="text-xs text-on-surface-variant leading-relaxed">
+                  يرجى فتح التطبيق من الرابط الرسمي المُرسل من الشركة الخاصة بك لتسجيل الدخول أو إنشاء حساب تاجر جديد.
+                </p>
               </div>
             </div>
+          ) : (
+            <>
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className={`p-3 rounded-lg text-xs font-semibold flex items-start gap-2 ${
+                    isPendingError
+                      ? 'bg-tertiary-container/40 border border-tertiary/30 text-tertiary'
+                      : 'bg-error-container/30 text-error'
+                  }`}
+                >
+                  {isPendingError ? (
+                    <Clock className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span className="leading-relaxed">{errorMsg}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} className="flex flex-col gap-4">
 
             <div className="flex flex-col gap-1.5">
               <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1.5">
@@ -258,17 +248,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </button>
           </form>
 
-          {/* Switch to Client Registration */}
-          <div className="pt-3 border-t border-outline-variant/15 flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={onGoToRegister}
-              className="w-full py-3 px-4 rounded-lg bg-surface-container-high hover:bg-surface-bright text-secondary text-xs font-bold flex items-center justify-center gap-2 transition-colors"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>تاجر جديد؟ إنشاء حساب تاجر جديد</span>
-            </button>
-          </div>
+              {/* Switch to Client Registration */}
+              <div className="pt-3 border-t border-outline-variant/15 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={onGoToRegister}
+                  className="w-full py-3 px-4 rounded-lg bg-surface-container-high hover:bg-surface-bright text-secondary text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>تاجر جديد؟ إنشاء حساب تاجر جديد</span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Support Card */}
@@ -284,13 +276,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </div>
         </div>
 
-        {!isInstalled && (
+        {!isInstalled && activeTenantSlug && (
           <a
-            href={
-              tenantSlug.trim()
-                ? `./download.html?c=${encodeURIComponent(tenantSlug.trim())}`
-                : './download.html'
-            }
+            href={`./download.html?c=${encodeURIComponent(activeTenantSlug)}`}
             className="mt-3 w-full py-2.5 px-4 rounded-xl bg-surface-container border border-outline-variant/25 hover:bg-surface-container-high text-secondary text-xs font-bold flex items-center justify-center gap-2 transition-colors"
           >
             <Smartphone className="w-4 h-4 shrink-0" />

@@ -442,7 +442,7 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                   ASSETS.webstackLogo
                 }
                 fallbackSrc={ASSETS.webstackLogo}
-                alt={shipment?.companyName || activeBranding?.name || 'WebStack Client'}
+                alt={shipment?.companyName || activeBranding?.name || 'بوابة التاجر'}
                 className="w-full h-full object-contain"
                 fallbackIcon="local_shipping"
               />

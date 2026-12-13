@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>تحميل تطبيق عميل WebStack</title>
+    <title>تحميل تطبيق التاجر</title>
     <meta
       name="description"
-      content="صفحة التحميل الرسمية لتطبيق عميل WebStack للأندرويد (APK) والآيفون (iOS)."
+      content="صفحة التحميل الرسمية لتطبيق التاجر للأندرويد (APK) والآيفون (iOS)."
     />
     <meta name="theme-color" content="#0F172A" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
@@ -331,11 +331,11 @@
             <img
               id="brand-logo-img"
               src="./assets/aistudio/webstack-logo_e36329d4.png"
-              alt="شعار WebStack"
+              alt="شعار الشركة"
               referrerpolicy="no-referrer"
             />
           </div>
-          <h1 id="android-app-title" class="app-title">تطبيق عميل WebStack</h1>
+          <h1 id="android-app-title" class="app-title">تطبيق التاجر</h1>
           <span class="version-label">إصدار التشغيل الرسمي · v1.0.0</span>
           <p class="subtitle-desc">
             إدارة الشحنات، إصدار وطباعة البوالص، التتبع المباشر على الخريطة، ومتابعة المحفظة المالية للتجار.
@@ -418,7 +418,7 @@
         </div>
       </section>
 
-      <p id="footer-brand-note" class="footer-note">WebStack Client · بوابة التاجر المعتمدة</p>
+      <p id="footer-brand-note" class="footer-note">بوابة التاجر المعتمدة</p>
     </main>
 
     <script>
@@ -435,9 +435,8 @@
         if (btnWeb) btnWeb.setAttribute('href', webUrl);
         if (btnIos) btnIos.setAttribute('href', webUrl);
 
-        var isProdHost = window.location.hostname === 'shipping-system.codix.uk';
-        var apiBase = isProdHost ? '/api/v1' : 'https://shipping-system.codix.uk/api/v1';
-        var apiOrigin = isProdHost ? window.location.origin : 'https://shipping-system.codix.uk';
+        var apiOrigin = window.location.origin;
+        var apiBase = '/api/v1';
 
         function sanitizeUrl(raw) {
           if (!raw || typeof raw !== 'string') return '';

@@ -178,7 +178,7 @@ export const WaybillPrintModal: React.FC<WaybillPrintModalProps> = ({
     shipment?.companyName ||
     activeBranding?.name ||
     activeMerchant?.companyName ||
-    'WebStack';
+    'شركة الشحن';
   const companyLogo =
     shipment?.companyLogoUrl ||
     activeBranding?.logoUrl ||

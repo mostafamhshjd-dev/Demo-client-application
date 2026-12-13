@@ -23,10 +23,10 @@ on:
         type: string
         default: ''
       api_base_url:
-        description: 'Custom VITE_API_BASE_URL for build'
+        description: 'Custom VITE_API_BASE_URL for build (leave empty for relative /api/v1)'
         required: false
         type: string
-        default: 'http://webstack-test1.fwh.is'
+        default: ''
       app_id_suffix:
         description: 'Custom Android appId suffix (uk.codix.webstack.client.<suffix>)'
         required: false
@@ -52,11 +52,19 @@ jobs:
       - name: Install npm dependencies
         run: npm install --legacy-peer-deps --no-audit --no-fund
 
-      - name: Build web bundle for Staging
+      - name: Build web bundle for /client-app/
         env:
-          VITE_API_BASE_URL: ${{ inputs.api_base_url || 'http://webstack-test1.fwh.is' }}
+          VITE_API_BASE_URL: ${{ inputs.api_base_url }}
+          VITE_DEFAULT_TENANT_SLUG: ${{ inputs.tenant_slug }}
           VITE_BASE_PATH: '/client-app/'
         run: npm run build
+
+      - name: Upload web dist artifact (for manual FTP fallback)
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist-client-app
+          path: dist/
+          if-no-files-found: error
 
       - name: Upload dist/ to /client-app/ via LFTP
         env:
@@ -71,17 +79,31 @@ jobs:
 
           sudo apt-get update && sudo apt-get install -y lftp
 
-          ROOT_LIST=$(lftp -c "
-            set cmd:fail-exit yes;
-            set ftp:ssl-allow no;
-            set net:timeout 15;
-            set net:max-retries 3;
-            set net:reconnect-interval-base 5;
-            open -u $FTP_USERNAME,$FTP_PASSWORD $FTP_SERVER;
-            cls -1 /;
-          ")
+          node -e '
+            const fs = require("fs");
+            const server = (process.env.FTP_SERVER || "").trim().replace(/^ftp:\/\//i, "").replace(/\/+$/, "");
+            const user = (process.env.FTP_USERNAME || "").trim();
+            const pass = process.env.FTP_PASSWORD || "";
+            const script = [
+              "set cmd:fail-exit yes",
+              "set ftp:ssl-allow no",
+              "set ssl:verify-certificate no",
+              "set ftp:passive-mode yes",
+              "set ftp:use-epsv no",
+              "set net:timeout 20",
+              "set net:max-retries 3",
+              "set net:reconnect-interval-base 5",
+              `open ${JSON.stringify(server)}`,
+              `user ${JSON.stringify(user)} ${JSON.stringify(pass)}`,
+              "cls -1 /",
+            ].join("\n") + "\n";
+            fs.writeFileSync("/tmp/lftp-list.cmd", script, { mode: 0o600 });
+          '
 
-          BASE_HTDOCS="/htdocs/"
+          ROOT_LIST=$(lftp -f /tmp/lftp-list.cmd | tr -d '\r')
+          rm -f /tmp/lftp-list.cmd
+
+          BASE_HTDOCS=""
           for ENTRY in $ROOT_LIST; do
             CLEAN=$(echo "$ENTRY" | sed 's:^/*::; s:/*$::')
             case "$CLEAN" in
@@ -89,26 +111,44 @@ jobs:
                 BASE_HTDOCS="/${CLEAN}/htdocs/"
                 break
                 ;;
-              htdocs)
-                BASE_HTDOCS="/htdocs/"
-                break
-                ;;
             esac
           done
+
+          if [ -z "$BASE_HTDOCS" ]; then
+            BASE_HTDOCS="/htdocs/"
+          fi
 
           TARGET_DIR="${BASE_HTDOCS}client-app/"
           echo "Deploying client-app to $TARGET_DIR"
 
-          lftp -c "
-            set cmd:fail-exit yes;
-            set ftp:ssl-allow no;
-            set net:timeout 15;
-            set net:max-retries 3;
-            set net:reconnect-interval-base 5;
-            open -u $FTP_USERNAME,$FTP_PASSWORD $FTP_SERVER;
-            mkdir -p -f $TARGET_DIR;
-            mirror -R --delete --verbose=1 --no-perms --no-umask --ignore-time --parallel=2 dist/ $TARGET_DIR;
-          "
+          TARGET_DIR="$TARGET_DIR" node -e '
+            const fs = require("fs");
+            const server = (process.env.FTP_SERVER || "").trim().replace(/^ftp:\/\//i, "").replace(/\/+$/, "");
+            const user = (process.env.FTP_USERNAME || "").trim();
+            const pass = process.env.FTP_PASSWORD || "";
+            const targetDir = process.env.TARGET_DIR;
+            const script = [
+              "set ftp:ssl-allow no",
+              "set ssl:verify-certificate no",
+              "set ftp:passive-mode yes",
+              "set ftp:use-epsv no",
+              "set net:timeout 20",
+              "set net:max-retries 3",
+              "set net:reconnect-interval-base 5",
+              "set cmd:fail-exit yes",
+              `open ${JSON.stringify(server)}`,
+              `user ${JSON.stringify(user)} ${JSON.stringify(pass)}`,
+              "set cmd:fail-exit no",
+              `mkdir -p ${JSON.stringify(targetDir)}`,
+              "set cmd:fail-exit yes",
+              `cd ${JSON.stringify(targetDir)}`,
+              `mirror -R --delete --verbose=1 --no-perms --no-umask --ignore-time --parallel=1 dist/ ${JSON.stringify(targetDir)}`,
+            ].join("\n") + "\n";
+            fs.writeFileSync("/tmp/lftp-upload.cmd", script, { mode: 0o600 });
+          '
+
+          lftp -f /tmp/lftp-upload.cmd
+          rm -f /tmp/lftp-upload.cmd
 
   build-android:
     runs-on: ubuntu-latest
@@ -212,7 +252,8 @@ jobs:
 
       - name: Build web bundle
         env:
-          VITE_API_BASE_URL: ${{ inputs.api_base_url || 'http://webstack-test1.fwh.is' }}
+          VITE_API_BASE_URL: ${{ inputs.api_base_url }}
+          VITE_DEFAULT_TENANT_SLUG: ${{ inputs.tenant_slug }}
           VITE_BASE_PATH: '/'
         run: npm run build
 
