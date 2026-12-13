@@ -228,6 +228,23 @@ jobs:
           npx cap sync android
           node scripts/ensure-android-permissions.mjs
 
+      - name: Fix adaptive icon background (fallback to solid color)
+        run: |
+          RES=android/app/src/main/res
+          if ! ls $RES/mipmap-*/ic_launcher_background.* >/dev/null 2>&1; then
+            echo "No background image found, falling back to solid color"
+            mkdir -p $RES/values
+            cat > $RES/values/ic_launcher_bg_color.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_bg_color">#FFFFFF</color>
+          </resources>
+          EOF
+            sed -i 's#@mipmap/ic_launcher_background#@color/ic_launcher_bg_color#g' \
+              $RES/mipmap-anydpi-v26/ic_launcher.xml \
+              $RES/mipmap-anydpi-v26/ic_launcher_round.xml
+          fi
+
       - name: Build Android Release (.aab & .apk)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
