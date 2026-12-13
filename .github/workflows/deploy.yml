@@ -113,13 +113,11 @@ jobs:
             const script = [
               "set cmd:fail-exit no",
               "set ftp:ssl-allow no",
-              "set ssl:verify-certificate no",
               "set ftp:passive-mode yes",
-              "set ftp:use-epsv no",
-              "set net:connection-limit 1",
-              "set net:timeout 25",
+              "set net:timeout 20",
               "set net:max-retries 3",
               "set net:reconnect-interval-base 5",
+              "set net:connection-limit 1",
               `open ${JSON.stringify(server)}`,
               `user ${JSON.stringify(user)} ${JSON.stringify(pass)}`,
               "cls -1 /",
@@ -160,11 +158,11 @@ jobs:
                     const script = [
                       "set cmd:fail-exit yes",
                       "set ftp:ssl-allow no",
-                      "set ssl:verify-certificate no",
                       "set ftp:passive-mode yes",
-                      "set ftp:use-epsv no",
-                      "set net:connection-limit 1",
                       "set net:timeout 20",
+                      "set net:max-retries 3",
+                      "set net:reconnect-interval-base 5",
+                      "set net:connection-limit 1",
                       `open ${JSON.stringify(server)}`,
                       `user ${JSON.stringify(user)} ${JSON.stringify(pass)}`,
                       `cd ${JSON.stringify(candidate)}`,
@@ -198,27 +196,26 @@ jobs:
             const destDir = process.env.DEST_DIR;
             const jsFile = process.env.EXPECTED_JS_FILE;
             const cssFile = process.env.EXPECTED_CSS_FILE;
+            const htaccessSrc = fs.existsSync("./dist/.htaccess") ? "./dist/.htaccess" : "./public/.htaccess";
             const script = [
               "set ftp:ssl-allow no",
-              "set ssl:verify-certificate no",
               "set ftp:passive-mode yes",
-              "set ftp:use-epsv no",
-              "set net:connection-limit 1",
-              "set net:timeout 25",
+              "set net:timeout 20",
               "set net:max-retries 3",
               "set net:reconnect-interval-base 5",
-              "set cmd:fail-exit no",
+              "set net:connection-limit 1",
               `open ${JSON.stringify(server)}`,
               `user ${JSON.stringify(user)} ${JSON.stringify(pass)}`,
+              "set cmd:fail-exit no",
               `mkdir -p ${JSON.stringify(destDir)}`,
               `mkdir -p ${JSON.stringify(destDir + "assets/")}`,
               `cd ${JSON.stringify(destDir + "assets/")}`,
               "glob rm -f *.js",
               "glob rm -f *.css",
-              `mirror -R --verbose=1 --no-perms --no-umask --ignore-time --parallel=1 ./dist/ ${JSON.stringify(destDir)}`,
               "set cmd:fail-exit yes",
+              `mirror -R --verbose=1 --no-perms --no-umask --ignore-time --parallel=1 ./dist/ ${JSON.stringify(destDir)}`,
               `put -O ${JSON.stringify(destDir)} ./dist/index.html`,
-              `put -O ${JSON.stringify(destDir)} ./public/.htaccess`,
+              `put -O ${JSON.stringify(destDir)} ${JSON.stringify(htaccessSrc)}`,
               `put -O ${JSON.stringify(destDir + "assets/")} ${JSON.stringify("./dist/assets/" + jsFile)}`,
               `put -O ${JSON.stringify(destDir + "assets/")} ${JSON.stringify("./dist/assets/" + cssFile)}`,
             ].join("\n") + "\n";
@@ -228,7 +225,7 @@ jobs:
           lftp -f /tmp/lftp-upload.cmd
           rm -f /tmp/lftp-upload.cmd
 
-      - name: Verify exact index.html, .htaccess, JS & CSS files on FTP via lftp ls
+      - name: Verify exact index.html, .htaccess, JS & CSS files on FTP via lftp cls -l
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
@@ -246,19 +243,18 @@ jobs:
             const script = [
               "set cmd:fail-exit yes",
               "set ftp:ssl-allow no",
-              "set ssl:verify-certificate no",
               "set ftp:passive-mode yes",
-              "set ftp:use-epsv no",
+              "set net:timeout 20",
+              "set net:max-retries 3",
+              "set net:reconnect-interval-base 5",
               "set net:connection-limit 1",
-              "set net:timeout 25",
               `open ${JSON.stringify(server)}`,
               `user ${JSON.stringify(user)} ${JSON.stringify(pass)}`,
-              `cd ${JSON.stringify(destDir)}`,
               "echo === REMOTE_ROOT ===",
-              "cls -1a",
-              "ls",
+              `cls -l ${JSON.stringify(destDir)}`,
+              `cls -1a ${JSON.stringify(destDir)}`,
               "echo === REMOTE_ASSETS ===",
-              "ls assets/",
+              `cls -l ${JSON.stringify(destDir + "assets/")}`,
             ].join("\n") + "\n";
             fs.writeFileSync("/tmp/lftp-verify.cmd", script, { mode: 0o600 });
           '
