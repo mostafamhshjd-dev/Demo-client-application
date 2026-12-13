@@ -50,7 +50,7 @@ jobs:
           node-version: '22'
 
       - name: Install npm dependencies
-        run: npm install --legacy-peer-deps
+        run: npm install --legacy-peer-deps --no-audit --no-fund
 
       - name: Build web bundle for Staging
         env:
@@ -58,25 +58,57 @@ jobs:
           VITE_BASE_PATH: '/client-app/'
         run: npm run build
 
-      - name: Detect htdocs path & Upload via FTP
+      - name: Upload dist/ to /client-app/ via LFTP
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
         run: |
-          sudo apt-get update && sudo apt-get install -y lftp
-          lftp -u "$FTP_USERNAME","$FTP_PASSWORD" "$FTP_SERVER" << 'EOF'
-          set ftp:ssl-allow no
-          set net:timeout 30
-          set net:max-retries 3
-          set net:reconnect-interval-base 5
+          if [ -z "$FTP_SERVER" ] || [ -z "$FTP_USERNAME" ] || [ -z "$FTP_PASSWORD" ]; then
+            echo "ERROR: Missing FTP_SERVER, FTP_USERNAME, or FTP_PASSWORD GitHub secret."
+            exit 1
+          fi
 
-          cd /webstack-test1.fwh.is/htdocs || cd /htdocs
-          mkdir -p client-app
-          cd client-app
-          mirror -R --delete --verbose dist/ .
-          bye
-          EOF
+          sudo apt-get update && sudo apt-get install -y lftp
+
+          ROOT_LIST=$(lftp -c "
+            set cmd:fail-exit yes;
+            set ftp:ssl-allow no;
+            set net:timeout 15;
+            set net:max-retries 3;
+            set net:reconnect-interval-base 5;
+            open -u $FTP_USERNAME,$FTP_PASSWORD $FTP_SERVER;
+            cls -1 /;
+          ")
+
+          BASE_HTDOCS="/htdocs/"
+          for ENTRY in $ROOT_LIST; do
+            CLEAN=$(echo "$ENTRY" | sed 's:^/*::; s:/*$::')
+            case "$CLEAN" in
+              *fwh.is|*codix.uk)
+                BASE_HTDOCS="/${CLEAN}/htdocs/"
+                break
+                ;;
+              htdocs)
+                BASE_HTDOCS="/htdocs/"
+                break
+                ;;
+            esac
+          done
+
+          TARGET_DIR="${BASE_HTDOCS}client-app/"
+          echo "Deploying client-app to $TARGET_DIR"
+
+          lftp -c "
+            set cmd:fail-exit yes;
+            set ftp:ssl-allow no;
+            set net:timeout 15;
+            set net:max-retries 3;
+            set net:reconnect-interval-base 5;
+            open -u $FTP_USERNAME,$FTP_PASSWORD $FTP_SERVER;
+            mkdir -p -f $TARGET_DIR;
+            mirror -R --delete --verbose=1 --no-perms --no-umask --ignore-time --parallel=2 dist/ $TARGET_DIR;
+          "
 
   build-android:
     runs-on: ubuntu-latest
@@ -102,7 +134,7 @@ jobs:
           sudo apt-get install -y imagemagick
 
       - name: Install npm dependencies
-        run: npm install --legacy-peer-deps
+        run: npm install --legacy-peer-deps --no-audit --no-fund
 
       - name: Configure Capacitor & build metadata
         env:
