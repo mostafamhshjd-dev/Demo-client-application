@@ -37,7 +37,6 @@ permissions:
   contents: write
 
 jobs:
-  # 1. بناء ورفع نسخة الويب على الاستضافة التجريبية تلقائياً
   deploy-web:
     runs-on: ubuntu-latest
 
@@ -51,12 +50,7 @@ jobs:
           node-version: '22'
 
       - name: Install npm dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+        run: npm install --legacy-peer-deps
 
       - name: Build web bundle for Staging
         env:
@@ -76,8 +70,7 @@ jobs:
           set net:timeout 30
           set net:max-retries 3
           set net:reconnect-interval-base 5
-          
-          # اكتشاف مجلد الاستضافة الصحيح تلقائياً
+
           cd /webstack-test1.fwh.is/htdocs || cd /htdocs
           mkdir -p client-app
           cd client-app
@@ -85,7 +78,6 @@ jobs:
           bye
           EOF
 
-  # 2. بناء تطبيق الأندرويد (منفصل تماماً عشان لو حصل فيه أي مشكلة ما يوقفش رفع الموقع)
   build-android:
     runs-on: ubuntu-latest
 
@@ -110,12 +102,7 @@ jobs:
           sudo apt-get install -y imagemagick
 
       - name: Install npm dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+        run: npm install --legacy-peer-deps
 
       - name: Configure Capacitor & build metadata
         env:
