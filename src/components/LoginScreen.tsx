@@ -45,7 +45,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   onShowToast,
 }) => {
   const { isInstalled } = usePWAInstall();
-  const activeTenantSlug = (tenantSlug || branding?.slug || getStoredTenantSlug()).trim();
+  const activeTenantSlug = (tenantSlug || branding?.slug || getStoredTenantSlug() || '').trim();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);

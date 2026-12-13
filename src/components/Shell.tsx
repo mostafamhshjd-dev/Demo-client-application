@@ -49,9 +49,9 @@ export const Shell: React.FC<ShellProps> = ({
   toastMessage,
   children,
 }) => {
-  const activeCurrency = merchant.currencySymbol || getStoredCurrencySymbol();
-  const brandName = branding?.name || merchant.companyName || 'منصة الإرسال';
-  const brandLogo = branding?.logoUrl || merchant.companyLogoUrl || ASSETS.webstackLogo;
+  const activeCurrency = merchant?.currencySymbol || getStoredCurrencySymbol();
+  const brandName = branding?.name || merchant?.companyName || 'منصة الإرسال';
+  const brandLogo = branding?.logoUrl || merchant?.companyLogoUrl || ASSETS.webstackLogo;
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex flex-col lg:flex-row overflow-x-hidden">
@@ -123,11 +123,11 @@ export const Shell: React.FC<ShellProps> = ({
             onClick={() => onNavigate('merchant-wallet-account')}
             className="w-full flex items-center gap-3 p-2.5 rounded-xl bg-surface-container hover:bg-surface-container-high transition-colors text-right"
           >
-            <AnimatedAvatar variant="merchant" size="sm" label={merchant.storeName} />
+            <AnimatedAvatar variant="merchant" size="sm" label={merchant?.storeName || 'حساب التاجر'} />
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-bold text-on-surface truncate">{merchant.storeName}</div>
+              <div className="text-xs font-bold text-on-surface truncate">{merchant?.storeName || 'حساب التاجر'}</div>
               <div className="text-[11px] text-on-surface-variant truncate">
-                {merchant.ownerName || merchant.branchName}
+                {merchant?.ownerName || merchant?.branchName || ''}
               </div>
             </div>
           </button>
@@ -191,8 +191,8 @@ export const Shell: React.FC<ShellProps> = ({
         {/* Desktop Top Utility Bar */}
         <div className="hidden lg:flex items-center justify-between px-8 h-16 border-b border-outline-variant/15 bg-surface/95 sticky top-0 z-30">
           <div className="flex items-center gap-3 text-sm text-on-surface-variant">
-            <span className="font-bold text-on-surface">{merchant.storeName}</span>
-            {merchant.branchName && (
+            <span className="font-bold text-on-surface">{merchant?.storeName || 'حساب التاجر'}</span>
+            {merchant?.branchName && (
               <>
                 <span aria-hidden="true">·</span>
                 <span>{merchant.branchName}</span>
@@ -200,7 +200,7 @@ export const Shell: React.FC<ShellProps> = ({
             )}
             <span aria-hidden="true">·</span>
             <span className="text-secondary font-telemetry">
-              {merchant.availableBalance.toLocaleString('en-US')} {activeCurrency}
+              {(merchant?.availableBalance ?? 0).toLocaleString('en-US')} {activeCurrency}
             </span>
           </div>
           <div className="flex items-center gap-3">

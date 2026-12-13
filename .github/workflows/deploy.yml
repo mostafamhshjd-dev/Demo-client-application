@@ -120,6 +120,7 @@ jobs:
 
           TARGET_DIR="${BASE_HTDOCS}client-app/"
           echo "Deploying client-app to $TARGET_DIR"
+          ls -la dist/ dist/assets/
 
           TARGET_DIR="$TARGET_DIR" node -e '
             const fs = require("fs");
@@ -143,6 +144,8 @@ jobs:
               "set cmd:fail-exit yes",
               `cd ${JSON.stringify(targetDir)}`,
               `mirror -R --delete --verbose=1 --no-perms --no-umask --ignore-time --parallel=1 dist/ ${JSON.stringify(targetDir)}`,
+              `cls -1 ${JSON.stringify(targetDir)}`,
+              `cls -1 ${JSON.stringify(targetDir + "assets")}`,
             ].join("\n") + "\n";
             fs.writeFileSync("/tmp/lftp-upload.cmd", script, { mode: 0o600 });
           '

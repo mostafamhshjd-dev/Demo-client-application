@@ -115,7 +115,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   onShowToast,
 }) => {
   // Silent company code & scoped metadata from server
-  const activeTenantSlug = (tenantSlug || branding?.slug || getStoredTenantSlug()).trim();
+  const activeTenantSlug = (tenantSlug || branding?.slug || getStoredTenantSlug() || '').trim();
   const displayBrandName =
     branding?.name || (brandingLoading ? 'جاري التحميل...' : 'بوابة التاجر');
   const [governorates, setGovernorates] = useState<GovernorateOption[]>([]);

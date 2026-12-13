@@ -76,7 +76,7 @@ export default function App() {
 
   // Fetch and cache dynamic tenant branding immediately on boot (?c=CODE) or slug update
   useEffect(() => {
-    const cleanSlug = activeTenantSlug.trim();
+    const cleanSlug = (activeTenantSlug || '').trim();
 
     if (!cleanSlug) {
       setTenantBranding(null);
@@ -114,47 +114,50 @@ export default function App() {
 
   // Dynamically sync document.title, PWA manifest, and apple-touch-icon for active tenant
   useEffect(() => {
-    const cleanSlug = (tenantBranding?.slug || activeTenantSlug).trim();
-    const baseUrl = import.meta.env.BASE_URL.endsWith('/')
-      ? import.meta.env.BASE_URL
-      : `${import.meta.env.BASE_URL}/`;
+    try {
+      const cleanSlug = (tenantBranding?.slug || activeTenantSlug || '').trim();
+      const rawBase = import.meta.env.BASE_URL || './';
+      const baseUrl = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
 
-    const nextTitle = tenantBranding?.name
-      ? `${tenantBranding.name} — بوابة التاجر`
-      : 'بوابة التاجر اللوجستية';
-    document.title = nextTitle;
+      const nextTitle = tenantBranding?.name
+        ? `${tenantBranding.name} — بوابة التاجر`
+        : 'بوابة التاجر اللوجستية';
+      document.title = nextTitle;
 
-    const ogTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]');
-    if (ogTitle) {
-      ogTitle.content = nextTitle;
-    }
-
-    const appleTitle = document.querySelector<HTMLMetaElement>(
-      'meta[name="apple-mobile-web-app-title"]'
-    );
-    if (appleTitle) {
-      appleTitle.content = tenantBranding?.appName || tenantBranding?.name || 'بوابة التاجر';
-    }
-
-    const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
-    if (manifestLink) {
-      manifestLink.href = getTenantManifestUrl(cleanSlug);
-    }
-
-    const appleTouchIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
-    if (appleTouchIcon) {
-      appleTouchIcon.href = tenantBranding?.logoUrl || `${baseUrl}apple-touch-icon.png`;
-    }
-
-    const faviconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-    if (faviconLink) {
-      if (tenantBranding?.logoUrl) {
-        faviconLink.href = tenantBranding.logoUrl;
-        faviconLink.removeAttribute('type');
-      } else {
-        faviconLink.href = `${baseUrl}icon.svg`;
-        faviconLink.type = 'image/svg+xml';
+      const ogTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]');
+      if (ogTitle) {
+        ogTitle.content = nextTitle;
       }
+
+      const appleTitle = document.querySelector<HTMLMetaElement>(
+        'meta[name="apple-mobile-web-app-title"]'
+      );
+      if (appleTitle) {
+        appleTitle.content = tenantBranding?.appName || tenantBranding?.name || 'بوابة التاجر';
+      }
+
+      const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+      if (manifestLink) {
+        manifestLink.href = getTenantManifestUrl(cleanSlug);
+      }
+
+      const appleTouchIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+      if (appleTouchIcon) {
+        appleTouchIcon.href = tenantBranding?.logoUrl || `${baseUrl}apple-touch-icon.png`;
+      }
+
+      const faviconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+      if (faviconLink) {
+        if (tenantBranding?.logoUrl) {
+          faviconLink.href = tenantBranding.logoUrl;
+          faviconLink.removeAttribute('type');
+        } else {
+          faviconLink.href = `${baseUrl}icon.svg`;
+          faviconLink.type = 'image/svg+xml';
+        }
+      }
+    } catch {
+      // Ignore DOM head/manifest update failures so UI never crashes
     }
   }, [tenantBranding, activeTenantSlug]);
 
