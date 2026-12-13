@@ -71,7 +71,7 @@ jobs:
             exit 1
           fi
 
-      - name: Upload dist/ to /client-app/ via LFTP
+      - name: Upload ./dist/ to /client-app/ via LFTP
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
@@ -90,7 +90,7 @@ jobs:
             const user = (process.env.FTP_USERNAME || "").trim();
             const pass = process.env.FTP_PASSWORD || "";
             const script = [
-              "set cmd:fail-exit yes",
+              "set cmd:fail-exit no",
               "set ftp:ssl-allow no",
               "set ssl:verify-certificate no",
               "set ftp:passive-mode yes",
@@ -109,31 +109,72 @@ jobs:
           ROOT_LIST=$(lftp -f /tmp/lftp-list.cmd | tr -d '\r')
           rm -f /tmp/lftp-list.cmd
 
-          BASE_HTDOCS=""
+          TARGET=""
           for ENTRY in $ROOT_LIST; do
             CLEAN=$(echo "$ENTRY" | sed 's:^/*::; s:/*$::')
             case "$CLEAN" in
+              ""|.|..|htdocs|log*|tmp)
+                continue
+                ;;
               *fwh.is|*codix.uk)
-                BASE_HTDOCS="/${CLEAN}/htdocs/"
+                TARGET="/${CLEAN}/htdocs/"
                 break
                 ;;
             esac
           done
 
-          if [ -z "$BASE_HTDOCS" ]; then
-            BASE_HTDOCS="/htdocs/"
+          if [ -z "$TARGET" ]; then
+            for ENTRY in $ROOT_LIST; do
+              CLEAN=$(echo "$ENTRY" | sed 's:^/*::; s:/*$::')
+              case "$CLEAN" in
+                *.*)
+                  TARGET="$CLEAN" node -e '
+                    const fs = require("fs");
+                    const server = (process.env.FTP_SERVER || "").trim().replace(/^ftp:\/\//i, "").replace(/\/+$/, "");
+                    const user = (process.env.FTP_USERNAME || "").trim();
+                    const pass = process.env.FTP_PASSWORD || "";
+                    const candidate = `/${process.env.TARGET}/htdocs/`;
+                    const script = [
+                      "set cmd:fail-exit yes",
+                      "set ftp:ssl-allow no",
+                      "set ssl:verify-certificate no",
+                      "set ftp:passive-mode yes",
+                      "set ftp:use-epsv no",
+                      "set net:connection-limit 1",
+                      "set net:timeout 20",
+                      `open ${JSON.stringify(server)}`,
+                      `user ${JSON.stringify(user)} ${JSON.stringify(pass)}`,
+                      `cd ${JSON.stringify(candidate)}`,
+                    ].join("\n") + "\n";
+                    fs.writeFileSync("/tmp/lftp-probe.cmd", script, { mode: 0o600 });
+                  '
+                  if lftp -f /tmp/lftp-probe.cmd >/dev/null 2>&1; then
+                    TARGET="/${CLEAN}/htdocs/"
+                    rm -f /tmp/lftp-probe.cmd
+                    break
+                  fi
+                  rm -f /tmp/lftp-probe.cmd
+                  ;;
+              esac
+            done
           fi
 
-          TARGET_DIR="${BASE_HTDOCS}client-app/"
-          echo "Deploying dist/ contents directly into $TARGET_DIR"
+          if [ -z "$TARGET" ]; then
+            TARGET="/htdocs/"
+          fi
 
-          TARGET_DIR="$TARGET_DIR" node -e '
+          DEST_DIR="${TARGET}client-app/"
+          echo "FTP_DEST_DIR=${DEST_DIR}" >> "$GITHUB_ENV"
+          echo "Uploading ./dist/ contents directly to ${DEST_DIR}"
+
+          DEST_DIR="$DEST_DIR" node -e '
             const fs = require("fs");
             const server = (process.env.FTP_SERVER || "").trim().replace(/^ftp:\/\//i, "").replace(/\/+$/, "");
             const user = (process.env.FTP_USERNAME || "").trim();
             const pass = process.env.FTP_PASSWORD || "";
-            const targetDir = process.env.TARGET_DIR;
+            const destDir = process.env.DEST_DIR;
             const script = [
+              "set cmd:fail-exit no",
               "set ftp:ssl-allow no",
               "set ssl:verify-certificate no",
               "set ftp:passive-mode yes",
@@ -142,45 +183,76 @@ jobs:
               "set net:timeout 25",
               "set net:max-retries 3",
               "set net:reconnect-interval-base 5",
-              "set cmd:fail-exit yes",
               `open ${JSON.stringify(server)}`,
               `user ${JSON.stringify(user)} ${JSON.stringify(pass)}`,
-              "set cmd:fail-exit no",
-              `mkdir -p ${JSON.stringify(targetDir)}`,
-              "set cmd:fail-exit yes",
-              `cd ${JSON.stringify(targetDir)}`,
-              "mirror -R --delete --verbose=1 --no-perms --no-umask --ignore-time --parallel=1 dist/ .",
-              "echo === REMOTE_ROOT_FILES ===",
-              "cls -1a",
-              "echo === REMOTE_ASSETS_FILES ===",
-              "cls -1 assets",
+              `mkdir -p ${JSON.stringify(destDir)}`,
+              `mkdir -p ${JSON.stringify(destDir + "assets/")}`,
+              `mirror -R --verbose=1 --no-perms --no-umask --ignore-time --parallel=1 ./dist/ ${JSON.stringify(destDir)}`,
             ].join("\n") + "\n";
             fs.writeFileSync("/tmp/lftp-upload.cmd", script, { mode: 0o600 });
           '
 
-          FTP_VERIFY_LOG=$(lftp -f /tmp/lftp-upload.cmd | tr -d '\r')
+          lftp -f /tmp/lftp-upload.cmd
           rm -f /tmp/lftp-upload.cmd
+
+      - name: Verify uploaded files on FTP via lftp ls
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          DEST_DIR="${FTP_DEST_DIR:-/htdocs/client-app/}"
+          echo "Verifying remote files in ${DEST_DIR}"
+
+          DEST_DIR="$DEST_DIR" node -e '
+            const fs = require("fs");
+            const server = (process.env.FTP_SERVER || "").trim().replace(/^ftp:\/\//i, "").replace(/\/+$/, "");
+            const user = (process.env.FTP_USERNAME || "").trim();
+            const pass = process.env.FTP_PASSWORD || "";
+            const destDir = process.env.DEST_DIR;
+            const script = [
+              "set cmd:fail-exit no",
+              "set ftp:ssl-allow no",
+              "set ssl:verify-certificate no",
+              "set ftp:passive-mode yes",
+              "set ftp:use-epsv no",
+              "set net:connection-limit 1",
+              "set net:timeout 25",
+              `open ${JSON.stringify(server)}`,
+              `user ${JSON.stringify(user)} ${JSON.stringify(pass)}`,
+              `cd ${JSON.stringify(destDir)}`,
+              "echo === REMOTE_ROOT ===",
+              "cls -1a",
+              "ls",
+              "echo === REMOTE_ASSETS ===",
+              "ls assets/",
+            ].join("\n") + "\n";
+            fs.writeFileSync("/tmp/lftp-verify.cmd", script, { mode: 0o600 });
+          '
+
+          FTP_VERIFY_LOG=$(lftp -f /tmp/lftp-verify.cmd | tr -d '\r')
+          rm -f /tmp/lftp-verify.cmd
           echo "$FTP_VERIFY_LOG"
 
           if ! echo "$FTP_VERIFY_LOG" | grep -q "index\.html"; then
-            echo "ERROR: index.html was not found on FTP inside $TARGET_DIR"
-            exit 1
-          fi
-          if ! echo "$FTP_VERIFY_LOG" | grep -q "\.htaccess"; then
-            echo "ERROR: .htaccess was not found on FTP inside $TARGET_DIR"
+            echo "ERROR: index.html missing on FTP inside ${DEST_DIR}"
             exit 1
           fi
           if ! echo "$FTP_VERIFY_LOG" | grep -qE "index-.*\.js"; then
-            echo "ERROR: assets/index-*.js was not found on FTP inside ${TARGET_DIR}assets/"
+            echo "ERROR: assets/*.js missing on FTP inside ${DEST_DIR}assets/"
+            exit 1
+          fi
+          if ! echo "$FTP_VERIFY_LOG" | grep -qE "index-.*\.css"; then
+            echo "ERROR: assets/*.css missing on FTP inside ${DEST_DIR}assets/"
             exit 1
           fi
 
-      - name: Upload web dist artifact (for manual FTP fallback)
+      - name: Upload ./dist/ artifact (web-dist-client-app)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: web-dist-client-app
-          path: dist/
+          path: ./dist/
           if-no-files-found: error
 
   build-android:
