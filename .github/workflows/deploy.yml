@@ -57,14 +57,19 @@ jobs:
           VITE_API_BASE_URL: ${{ inputs.api_base_url }}
           VITE_DEFAULT_TENANT_SLUG: ${{ inputs.tenant_slug }}
           VITE_BASE_PATH: '/client-app/'
-        run: npm run build
-
-      - name: Upload web dist artifact (for manual FTP fallback)
-        uses: actions/upload-artifact@v4
-        with:
-          name: web-dist-client-app
-          path: dist/
-          if-no-files-found: error
+        run: |
+          npm run build
+          ls -la dist/ dist/assets/
+          if ! grep -qE '(src|href)="(/client-app|\.)/assets/' dist/index.html; then
+            echo "ERROR: dist/index.html does not reference /client-app/assets/ or ./assets/"
+            cat dist/index.html
+            exit 1
+          fi
+          if grep -qE '(src|href)="/(assets|src)/' dist/index.html; then
+            echo "ERROR: dist/index.html contains root /assets/ or /src/ reference"
+            cat dist/index.html
+            exit 1
+          fi
 
       - name: Upload dist/ to /client-app/ via LFTP
         env:
@@ -90,7 +95,8 @@ jobs:
               "set ssl:verify-certificate no",
               "set ftp:passive-mode yes",
               "set ftp:use-epsv no",
-              "set net:timeout 20",
+              "set net:connection-limit 1",
+              "set net:timeout 25",
               "set net:max-retries 3",
               "set net:reconnect-interval-base 5",
               `open ${JSON.stringify(server)}`,
@@ -119,8 +125,7 @@ jobs:
           fi
 
           TARGET_DIR="${BASE_HTDOCS}client-app/"
-          echo "Deploying client-app to $TARGET_DIR"
-          ls -la dist/ dist/assets/
+          echo "Deploying dist/ contents directly into $TARGET_DIR"
 
           TARGET_DIR="$TARGET_DIR" node -e '
             const fs = require("fs");
@@ -133,7 +138,8 @@ jobs:
               "set ssl:verify-certificate no",
               "set ftp:passive-mode yes",
               "set ftp:use-epsv no",
-              "set net:timeout 20",
+              "set net:connection-limit 1",
+              "set net:timeout 25",
               "set net:max-retries 3",
               "set net:reconnect-interval-base 5",
               "set cmd:fail-exit yes",
@@ -143,15 +149,39 @@ jobs:
               `mkdir -p ${JSON.stringify(targetDir)}`,
               "set cmd:fail-exit yes",
               `cd ${JSON.stringify(targetDir)}`,
-              `mirror -R --delete --verbose=1 --no-perms --no-umask --ignore-time --parallel=1 dist/ ${JSON.stringify(targetDir)}`,
-              `cls -1 ${JSON.stringify(targetDir)}`,
-              `cls -1 ${JSON.stringify(targetDir + "assets")}`,
+              "mirror -R --delete --verbose=1 --no-perms --no-umask --ignore-time --parallel=1 dist/ .",
+              "echo === REMOTE_ROOT_FILES ===",
+              "cls -1a",
+              "echo === REMOTE_ASSETS_FILES ===",
+              "cls -1 assets",
             ].join("\n") + "\n";
             fs.writeFileSync("/tmp/lftp-upload.cmd", script, { mode: 0o600 });
           '
 
-          lftp -f /tmp/lftp-upload.cmd
+          FTP_VERIFY_LOG=$(lftp -f /tmp/lftp-upload.cmd | tr -d '\r')
           rm -f /tmp/lftp-upload.cmd
+          echo "$FTP_VERIFY_LOG"
+
+          if ! echo "$FTP_VERIFY_LOG" | grep -q "index\.html"; then
+            echo "ERROR: index.html was not found on FTP inside $TARGET_DIR"
+            exit 1
+          fi
+          if ! echo "$FTP_VERIFY_LOG" | grep -q "\.htaccess"; then
+            echo "ERROR: .htaccess was not found on FTP inside $TARGET_DIR"
+            exit 1
+          fi
+          if ! echo "$FTP_VERIFY_LOG" | grep -qE "index-.*\.js"; then
+            echo "ERROR: assets/index-*.js was not found on FTP inside ${TARGET_DIR}assets/"
+            exit 1
+          fi
+
+      - name: Upload web dist artifact (for manual FTP fallback)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist-client-app
+          path: dist/
+          if-no-files-found: error
 
   build-android:
     runs-on: ubuntu-latest

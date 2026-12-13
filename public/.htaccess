@@ -1,0 +1,15 @@
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /client-app/
+
+  # Pass existing files and directories (including assets/*.js and assets/*.css) directly
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # Never rewrite static assets requests to index.html
+  RewriteRule ^assets/ - [L]
+
+  # SPA fallback for client routes
+  RewriteRule ^ index.html [L]
+</IfModule>
