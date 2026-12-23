@@ -36,6 +36,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: infinityfree-deploy-client-app
+  cancel-in-progress: false
+
 jobs:
   deploy-web:
     runs-on: ubuntu-latest
@@ -111,13 +115,14 @@ jobs:
             const user = (process.env.FTP_USERNAME || "").trim();
             const pass = process.env.FTP_PASSWORD || "";
             const script = [
-              "set cmd:fail-exit no",
+              "set cmd:fail-exit yes",
               "set ftp:ssl-allow no",
               "set ftp:passive-mode yes",
-              "set net:timeout 20",
-              "set net:max-retries 3",
-              "set net:reconnect-interval-base 5",
               "set net:connection-limit 1",
+              "set net:timeout 30",
+              "set net:max-retries 5",
+              "set net:reconnect-interval-base 5",
+              "set net:reconnect-interval-multiplier 1",
               `open ${JSON.stringify(server)}`,
               `user ${JSON.stringify(user)} ${JSON.stringify(pass)}`,
               "cls -1 /",
@@ -127,6 +132,7 @@ jobs:
 
           ROOT_LIST=$(lftp -f /tmp/lftp-list.cmd | tr -d '\r')
           rm -f /tmp/lftp-list.cmd
+          sleep 3
           echo "FTP root entries:"
           echo "$ROOT_LIST"
 
@@ -174,12 +180,14 @@ jobs:
             const cssFile = process.env.EXPECTED_CSS_FILE;
             const htaccessSrc = fs.existsSync("./dist/.htaccess") ? "./dist/.htaccess" : "./public/.htaccess";
             const script = [
+              "set cmd:fail-exit yes",
               "set ftp:ssl-allow no",
               "set ftp:passive-mode yes",
-              "set net:timeout 20",
-              "set net:max-retries 3",
-              "set net:reconnect-interval-base 5",
               "set net:connection-limit 1",
+              "set net:timeout 30",
+              "set net:max-retries 5",
+              "set net:reconnect-interval-base 5",
+              "set net:reconnect-interval-multiplier 1",
               `open ${JSON.stringify(server)}`,
               `user ${JSON.stringify(user)} ${JSON.stringify(pass)}`,
               "set cmd:fail-exit no",
@@ -199,6 +207,7 @@ jobs:
 
           lftp -f /tmp/lftp-upload.cmd
           rm -f /tmp/lftp-upload.cmd
+          sleep 3
 
       - name: Verify exact index.html, .htaccess, JS & CSS files on FTP via lftp cls -l
         env:
@@ -219,10 +228,11 @@ jobs:
               "set cmd:fail-exit yes",
               "set ftp:ssl-allow no",
               "set ftp:passive-mode yes",
-              "set net:timeout 20",
-              "set net:max-retries 3",
-              "set net:reconnect-interval-base 5",
               "set net:connection-limit 1",
+              "set net:timeout 30",
+              "set net:max-retries 5",
+              "set net:reconnect-interval-base 5",
+              "set net:reconnect-interval-multiplier 1",
               `open ${JSON.stringify(server)}`,
               `user ${JSON.stringify(user)} ${JSON.stringify(pass)}`,
               "echo === REMOTE_ROOT ===",
