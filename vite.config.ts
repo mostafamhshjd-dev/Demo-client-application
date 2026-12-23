@@ -6,7 +6,7 @@ import { defineConfig, type UserConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(({ command }): UserConfig => ({
-  base: command === 'serve' ? '/' : (process.env.VITE_BASE_PATH || './'),
+  base: command === 'serve' ? '/' : (process.env.VITE_BASE_PATH || '/client-app/'),
     plugins: [
       react(),
       tailwindcss(),

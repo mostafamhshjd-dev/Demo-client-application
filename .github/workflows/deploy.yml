@@ -137,8 +137,8 @@ jobs:
               ""|.|..|htdocs|log*|tmp)
                 continue
                 ;;
-              *fwh.is|*codix.uk)
-                TARGET="/${CLEAN}/htdocs/"
+              shipping-system.codix.uk)
+                TARGET="/shipping-system.codix.uk/htdocs/"
                 break
                 ;;
             esac
@@ -148,40 +148,16 @@ jobs:
             for ENTRY in $ROOT_LIST; do
               CLEAN=$(echo "$ENTRY" | sed 's:^/*::; s:/*$::')
               case "$CLEAN" in
-                *.*)
-                  TARGET="$CLEAN" node -e '
-                    const fs = require("fs");
-                    const server = (process.env.FTP_SERVER || "").trim().replace(/^ftp:\/\//i, "").replace(/\/+$/, "");
-                    const user = (process.env.FTP_USERNAME || "").trim();
-                    const pass = process.env.FTP_PASSWORD || "";
-                    const candidate = `/${process.env.TARGET}/htdocs/`;
-                    const script = [
-                      "set cmd:fail-exit yes",
-                      "set ftp:ssl-allow no",
-                      "set ftp:passive-mode yes",
-                      "set net:timeout 20",
-                      "set net:max-retries 3",
-                      "set net:reconnect-interval-base 5",
-                      "set net:connection-limit 1",
-                      `open ${JSON.stringify(server)}`,
-                      `user ${JSON.stringify(user)} ${JSON.stringify(pass)}`,
-                      `cd ${JSON.stringify(candidate)}`,
-                    ].join("\n") + "\n";
-                    fs.writeFileSync("/tmp/lftp-probe.cmd", script, { mode: 0o600 });
-                  '
-                  if lftp -f /tmp/lftp-probe.cmd >/dev/null 2>&1; then
-                    TARGET="/${CLEAN}/htdocs/"
-                    rm -f /tmp/lftp-probe.cmd
-                    break
-                  fi
-                  rm -f /tmp/lftp-probe.cmd
+                *codix.uk)
+                  TARGET="/${CLEAN}/htdocs/"
+                  break
                   ;;
               esac
             done
           fi
 
           if [ -z "$TARGET" ]; then
-            TARGET="/htdocs/"
+            TARGET="/shipping-system.codix.uk/htdocs/"
           fi
 
           DEST_DIR="${TARGET}client-app/"
@@ -209,9 +185,8 @@ jobs:
               "set cmd:fail-exit no",
               `mkdir -p ${JSON.stringify(destDir)}`,
               `mkdir -p ${JSON.stringify(destDir + "assets/")}`,
-              `cd ${JSON.stringify(destDir + "assets/")}`,
-              "glob rm -f *.js",
-              "glob rm -f *.css",
+              `cd ${JSON.stringify(destDir + "assets/")} && glob rm -f *.js`,
+              `cd ${JSON.stringify(destDir + "assets/")} && glob rm -f *.css`,
               "set cmd:fail-exit yes",
               `mirror -R --verbose=1 --no-perms --no-umask --ignore-time --parallel=1 ./dist/ ${JSON.stringify(destDir)}`,
               `put -O ${JSON.stringify(destDir)} ./dist/index.html`,
@@ -231,7 +206,7 @@ jobs:
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
         run: |
-          DEST_DIR="${FTP_DEST_DIR:-/htdocs/client-app/}"
+          DEST_DIR="${FTP_DEST_DIR:-/shipping-system.codix.uk/htdocs/client-app/}"
           echo "Verifying remote files in ${DEST_DIR} (JS=${EXPECTED_JS_FILE}, CSS=${EXPECTED_CSS_FILE})"
 
           DEST_DIR="$DEST_DIR" node -e '
@@ -353,7 +328,7 @@ jobs:
             }
 
             cap.server = cap.server || {};
-            let baseServerUrl = cap.server.url || "http://webstack-test1.fwh.is/client-app/";
+            let baseServerUrl = cap.server.url || "https://shipping-system.codix.uk/client-app/";
             if (apiBaseUrl && /^https?:\/\//i.test(apiBaseUrl)) {
               try {
                 const apiOrigin = new URL(apiBaseUrl).origin;
