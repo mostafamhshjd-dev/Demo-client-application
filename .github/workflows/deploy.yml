@@ -22,6 +22,11 @@ on:
         required: false
         type: string
         default: ''
+      icon_url:
+        description: 'Custom company app icon URL 512x512 (PNG/JPG/WebP/SVG, alias for logo_url)'
+        required: false
+        type: string
+        default: ''
       api_base_url:
         description: 'Custom VITE_API_BASE_URL for build (leave empty for relative /api/v1)'
         required: false
@@ -383,7 +388,7 @@ jobs:
 
       - name: Prepare branded icons & Capacitor Android project
         env:
-          LOGO_URL: ${{ inputs.logo_url }}
+          LOGO_URL: ${{ inputs.icon_url || inputs.logo_url }}
         run: |
           node scripts/ensure-android-permissions.mjs --prepare-assets --force
           if [ ! -d android ]; then

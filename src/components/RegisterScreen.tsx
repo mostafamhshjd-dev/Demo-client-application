@@ -26,7 +26,6 @@ import {
   Warehouse,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ASSETS } from '../data/assets';
 import { useSolarMapTheme } from '../hooks/useSolarMapTheme';
 import {
   ApiError,
@@ -35,6 +34,7 @@ import {
   registerMerchant,
 } from '../services/api';
 import {
+  BranchMode,
   BranchOption,
   GovernorateOption,
   RegistrationResult,
@@ -116,11 +116,29 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
 }) => {
   // Silent company code & scoped metadata from server
   const activeTenantSlug = (tenantSlug || branding?.slug || getStoredTenantSlug() || '').trim();
-  const displayBrandName =
-    branding?.name || (brandingLoading ? 'جاري التحميل...' : 'بوابة التاجر');
+  const hasBrandName = Boolean(branding?.name?.trim());
+  const displayBrandName = branding?.name?.trim() || (activeTenantSlug ? '' : 'بوابة التاجر');
   const [governorates, setGovernorates] = useState<GovernorateOption[]>([]);
   const [branches, setBranches] = useState<BranchOption[]>([]);
+  const [metaMode, setMetaMode] = useState<{
+    branchMode?: BranchMode;
+    isSingleBranch?: boolean;
+    liveMapEnabled?: boolean;
+  }>({});
   const [metaLoading, setMetaLoading] = useState(false);
+
+  const effectiveBranchMode = metaMode.branchMode ?? branding?.branchMode;
+  const isSingleBranch =
+    metaMode.isSingleBranch ??
+    branding?.isSingleBranch ??
+    (effectiveBranchMode === 'single' || effectiveBranchMode === 'single_map'
+      ? true
+      : false);
+  // Rely solely on live_map_enabled (never hide map solely because isSingleBranch === true)
+  const liveMapEnabled =
+    metaMode.liveMapEnabled ??
+    branding?.liveMapEnabled ??
+    (effectiveBranchMode === 'single' ? false : true);
 
   // Required Fields
   const [fullName, setFullName] = useState('');
@@ -173,6 +191,11 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         if (!mounted) return;
         setGovernorates(meta.governorates);
         setBranches(meta.branches);
+        setMetaMode({
+          branchMode: meta.branchMode,
+          isSingleBranch: meta.isSingleBranch,
+          liveMapEnabled: meta.liveMapEnabled,
+        });
       })
       .catch((err) => {
         if (!mounted || (err instanceof DOMException && err.name === 'AbortError')) {
@@ -234,8 +257,16 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     setErrorMsg(null);
   };
 
-  // Initialize Leaflet Esri/OSM map picker
+  // Initialize Leaflet Esri/OSM map picker only when map feature is enabled
   useEffect(() => {
+    if (!liveMapEnabled) {
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.remove();
+        mapInstanceRef.current = null;
+        markerRef.current = null;
+      }
+      return;
+    }
     const container = mapContainerRef.current;
     if (!container || mapInstanceRef.current) return;
 
@@ -265,10 +296,11 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
       mapInstanceRef.current = null;
       markerRef.current = null;
     };
-  }, []);
+  }, [liveMapEnabled]);
 
   // Sync draggable pin marker on Leaflet map
   useEffect(() => {
+    if (!liveMapEnabled) return;
     const map = mapInstanceRef.current;
     if (!map) return;
 
@@ -295,7 +327,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
       });
       markerRef.current = marker;
     }
-  }, [hasValidCoords, parsedLat, parsedLng]);
+  }, [liveMapEnabled, hasValidCoords, parsedLat, parsedLng]);
 
   const handleGetGps = () => {
     setErrorMsg(null);
@@ -358,7 +390,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
       return;
     }
 
-    if (!hasValidCoords) {
+    if (liveMapEnabled && !hasValidCoords) {
       setErrorMsg('الموقع الجغرافي الدقيق (خط العرض وخط الطول) إجباري ولا يُقبل بقيمة صفر أو غير محددة.');
       return;
     }
@@ -379,10 +411,10 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         username: username.trim(),
         password,
         address: address.trim(),
-        address_lat: parsedLat,
-        address_lng: parsedLng,
+        address_lat: liveMapEnabled && hasValidCoords ? parsedLat : undefined,
+        address_lng: liveMapEnabled && hasValidCoords ? parsedLng : undefined,
         governorate_id: governorateId || undefined,
-        requested_branch_id: requestedBranchId || undefined,
+        requested_branch_id: !isSingleBranch && requestedBranchId ? requestedBranchId : undefined,
         email: email.trim() || undefined,
       });
 
@@ -473,16 +505,31 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
           </button>
 
           <div className="flex items-center gap-2.5 bg-surface-container px-3.5 py-1.5 rounded-xl shadow-sm">
-            <SafeImage
-              src={branding?.logoUrl || ASSETS.webstackLogo}
-              fallbackSrc={ASSETS.webstackLogo}
-              alt={displayBrandName}
-              className="w-6 h-6 rounded-md object-contain bg-white p-0.5"
-              fallbackIcon="local_shipping"
-            />
-            <span className="text-xs font-bold text-on-surface">
-              {displayBrandName}
-            </span>
+            {activeTenantSlug && brandingLoading && !branding?.logoUrl ? (
+              <div className="w-6 h-6 rounded-md bg-surface-container-high animate-pulse shrink-0" />
+            ) : branding?.logoUrl ? (
+              <SafeImage
+                src={branding.logoUrl}
+                alt={displayBrandName || 'شعار الشركة'}
+                className="w-6 h-6 rounded-md object-contain bg-white p-0.5"
+                fallbackIcon="local_shipping"
+              />
+            ) : (
+              <div className="w-6 h-6 rounded-md bg-surface-container-high flex items-center justify-center text-secondary shrink-0">
+                <Store className="w-3.5 h-3.5" />
+              </div>
+            )}
+            {hasBrandName ? (
+              <span className="text-xs font-bold text-on-surface">
+                {displayBrandName}
+              </span>
+            ) : activeTenantSlug && brandingLoading ? (
+              <div className="h-3.5 w-20 rounded bg-surface-container-high animate-pulse" />
+            ) : (
+              <span className="text-xs font-bold text-on-surface">
+                بوابة التاجر
+              </span>
+            )}
             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-secondary/15 text-secondary">
               بوابة التاجر
             </span>
@@ -712,11 +759,13 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
               <div className="w-8 h-8 rounded-lg bg-tertiary-container text-tertiary flex items-center justify-center">
                 <Warehouse className="w-4 h-4" />
               </div>
-              <h2 className="text-base font-bold text-on-surface">بيانات العنوان والفرع</h2>
+              <h2 className="text-base font-bold text-on-surface">
+                {isSingleBranch ? 'بيانات العنوان' : 'بيانات العنوان والفرع'}
+              </h2>
             </div>
 
-            {(metaLoading || governorates.length > 0 || branches.length > 0) && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {(metaLoading || governorates.length > 0 || (!isSingleBranch && branches.length > 0)) && (
+              <div className={`grid grid-cols-1 ${isSingleBranch ? '' : 'md:grid-cols-2'} gap-4`}>
                 {/* Governorate (Optional, fetched from API) */}
                 <div className="flex flex-col gap-1.5">
                   <label className="text-xs font-semibold text-on-surface-variant">
@@ -749,28 +798,30 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                   </div>
                 </div>
 
-                {/* Preferred Branch (Optional, default: nearest/any branch) */}
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-semibold text-on-surface-variant">
-                    الفرع المفضل للتسليم (اختياري)
-                  </label>
-                  <div className="relative">
-                    <select
-                      disabled={metaLoading}
-                      value={requestedBranchId}
-                      onChange={(e) => setRequestedBranchId(e.target.value)}
-                      className="w-full appearance-none bg-surface-container-lowest text-secondary font-semibold text-sm rounded-lg px-3 py-3 pl-9 outline-none focus:ring-2 focus:ring-primary/40 text-right cursor-pointer disabled:opacity-60"
-                    >
-                      <option value="">أي فرع / أقرب فرع (تحديد تلقائي)</option>
-                      {filteredBranches.map((b) => (
-                        <option key={b.id} value={b.id} className="text-on-surface">
-                          {b.name}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="w-5 h-5 absolute left-3 top-3 text-on-surface-variant pointer-events-none" />
+                {/* Preferred Branch (Hidden in single-branch modes) */}
+                {!isSingleBranch && (
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-xs font-semibold text-on-surface-variant">
+                      الفرع المفضل للتسليم (اختياري)
+                    </label>
+                    <div className="relative">
+                      <select
+                        disabled={metaLoading}
+                        value={requestedBranchId}
+                        onChange={(e) => setRequestedBranchId(e.target.value)}
+                        className="w-full appearance-none bg-surface-container-lowest text-secondary font-semibold text-sm rounded-lg px-3 py-3 pl-9 outline-none focus:ring-2 focus:ring-primary/40 text-right cursor-pointer disabled:opacity-60"
+                      >
+                        <option value="">أي فرع / أقرب فرع (تحديد تلقائي)</option>
+                        {filteredBranches.map((b) => (
+                          <option key={b.id} value={b.id} className="text-on-surface">
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-5 h-5 absolute left-3 top-3 text-on-surface-variant pointer-events-none" />
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             )}
 
@@ -791,7 +842,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
             </div>
           </section>
 
-          {/* Card 3: Required Precise Geolocation (address_lat & address_lng) */}
+          {/* Card 3: Required Precise Geolocation (Hidden when live_map_enabled is false) */}
+          {liveMapEnabled && (
           <section className="bg-surface-container rounded-2xl p-4 lg:p-5 shadow-md space-y-4">
             <div className="flex items-center justify-between pb-1">
               <div className="flex items-center gap-2">
@@ -949,6 +1001,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
               </div>
             </div>
           </section>
+          )}
 
           {/* Terms Acceptance */}
           <label className="flex items-start gap-3 px-1 cursor-pointer select-none">
@@ -963,7 +1016,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
               <strong className="text-on-surface">
                 {branding?.name || 'الشركة'}
               </strong>
-              ، وأقر بصحة بيانات المتجر والموقع الجغرافي.
+              ، وأقر بصحة بيانات المتجر{liveMapEnabled ? ' والموقع الجغرافي' : ''}.
             </span>
           </label>
 

@@ -11,7 +11,6 @@ import {
   Zap,
 } from 'lucide-react';
 import React from 'react';
-import { ASSETS } from '../data/assets';
 import { getStoredCurrencySymbol } from '../services/api';
 import { MerchantProfile, RouteId, TenantBranding } from '../types/logistics';
 import { AnimatedAvatar } from './AnimatedAvatar';
@@ -23,6 +22,9 @@ interface ShellProps {
   onNavigate: (route: RouteId) => void;
   merchant: MerchantProfile;
   branding?: TenantBranding | null;
+  brandingLoading?: boolean;
+  isSingleBranch?: boolean;
+  liveMapEnabled?: boolean;
   onRefresh?: () => void;
   toastMessage: string | null;
   children: React.ReactNode;
@@ -45,13 +47,20 @@ export const Shell: React.FC<ShellProps> = ({
   onNavigate,
   merchant,
   branding,
+  brandingLoading = false,
+  isSingleBranch = false,
+  liveMapEnabled = true,
   onRefresh,
   toastMessage,
   children,
 }) => {
   const activeCurrency = merchant?.currencySymbol || getStoredCurrencySymbol();
-  const brandName = branding?.name || merchant?.companyName || 'منصة الإرسال';
-  const brandLogo = branding?.logoUrl || merchant?.companyLogoUrl || ASSETS.webstackLogo;
+  const hasBrandName = Boolean(branding?.name?.trim() || merchant?.companyName?.trim());
+  const brandName = branding?.name?.trim() || merchant?.companyName?.trim() || '';
+  const brandLogo = branding?.logoUrl || merchant?.companyLogoUrl || '';
+  const visibleNavItems = liveMapEnabled
+    ? NAV_ITEMS
+    : NAV_ITEMS.filter((item) => item.id !== 'live-fleet-map');
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex flex-col lg:flex-row overflow-x-hidden">
@@ -59,26 +68,38 @@ export const Shell: React.FC<ShellProps> = ({
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:right-0 bg-surface-container-low border-l border-outline-variant/20 z-40">
         <div className="p-5 flex items-center gap-3 border-b border-outline-variant/15">
           <div className="relative shrink-0 w-10 h-10 rounded-xl bg-white p-1.5 flex items-center justify-center ring-1 ring-secondary/40">
-            <SafeImage
-              src={brandLogo}
-              fallbackSrc={ASSETS.webstackLogo}
-              alt={`شعار ${brandName}`}
-              className="w-full h-full object-contain"
-              fallbackIcon="local_shipping"
-            />
+            {brandingLoading && !brandLogo ? (
+              <div className="w-full h-full rounded-lg bg-surface-container-high animate-pulse" />
+            ) : (
+              <SafeImage
+                src={brandLogo}
+                alt={brandName || 'شعار الشركة'}
+                className="w-full h-full object-contain"
+                fallbackIcon="local_shipping"
+              />
+            )}
             <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-secondary rounded-full ring-2 ring-surface-container-low" />
           </div>
-          <div className="flex flex-col text-right min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="text-base font-bold text-on-surface truncate">{brandName}</span>
-              <span className="text-[11px] text-secondary font-semibold shrink-0">· متصل</span>
-            </div>
+          <div className="flex flex-col text-right min-w-0 flex-1">
+            {hasBrandName ? (
+              <div className="flex items-center gap-1.5">
+                <span className="text-base font-bold text-on-surface truncate">{brandName}</span>
+                <span className="text-[11px] text-secondary font-semibold shrink-0">· متصل</span>
+              </div>
+            ) : brandingLoading ? (
+              <div className="h-4 w-28 rounded bg-surface-container-high animate-pulse my-0.5" />
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <span className="text-base font-bold text-on-surface truncate">بوابة التاجر</span>
+                <span className="text-[11px] text-secondary font-semibold shrink-0">· متصل</span>
+              </div>
+            )}
             <span className="text-xs text-on-surface-variant truncate">مركز تحكم التاجر</span>
           </div>
         </div>
 
         <nav className="flex-1 p-4 space-y-1.5" aria-label="التنقل الرئيسي">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const isActive = activeRoute === item.id;
             const isCreate = item.id === 'create-dispatch-order';
             const IconComponent = item.Icon;
@@ -127,7 +148,7 @@ export const Shell: React.FC<ShellProps> = ({
             <div className="min-w-0 flex-1">
               <div className="text-xs font-bold text-on-surface truncate">{merchant?.storeName || 'حساب التاجر'}</div>
               <div className="text-[11px] text-on-surface-variant truncate">
-                {merchant?.ownerName || merchant?.branchName || ''}
+                {merchant?.ownerName || (!isSingleBranch ? merchant?.branchName : '') || ''}
               </div>
             </div>
           </button>
@@ -143,20 +164,32 @@ export const Shell: React.FC<ShellProps> = ({
             className="flex items-center gap-3 text-right min-w-0"
           >
             <div className="relative shrink-0 flex items-center justify-center w-9 h-9 rounded-xl bg-white p-1 ring-1 ring-secondary/40">
-              <SafeImage
-                src={brandLogo}
-                fallbackSrc={ASSETS.webstackLogo}
-                alt={brandName}
-                className="w-full h-full object-contain"
-                fallbackIcon="local_shipping"
-              />
+              {brandingLoading && !brandLogo ? (
+                <div className="w-full h-full rounded-lg bg-surface-container-high animate-pulse" />
+              ) : (
+                <SafeImage
+                  src={brandLogo}
+                  alt={brandName || 'شعار الشركة'}
+                  className="w-full h-full object-contain"
+                  fallbackIcon="local_shipping"
+                />
+              )}
               <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-secondary rounded-full ring-2 ring-surface" />
             </div>
             <div className="flex flex-col text-right min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-base font-bold text-on-surface truncate">{brandName}</span>
-                <span className="text-[11px] text-secondary font-semibold shrink-0">· متصل</span>
-              </div>
+              {hasBrandName ? (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-base font-bold text-on-surface truncate">{brandName}</span>
+                  <span className="text-[11px] text-secondary font-semibold shrink-0">· متصل</span>
+                </div>
+              ) : brandingLoading ? (
+                <div className="h-4 w-24 rounded bg-surface-container-high animate-pulse my-0.5" />
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-base font-bold text-on-surface truncate">بوابة التاجر</span>
+                  <span className="text-[11px] text-secondary font-semibold shrink-0">· متصل</span>
+                </div>
+              )}
               <span className="text-[10px] text-on-surface-variant font-telemetry tracking-wide">
                 مركز تحكم التاجر
               </span>
@@ -164,14 +197,16 @@ export const Shell: React.FC<ShellProps> = ({
           </button>
 
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onNavigate('live-fleet-map')}
-              aria-label="خريطة التتبع المباشر"
-              className="relative w-11 h-11 flex items-center justify-center rounded-xl bg-surface-container hover:bg-surface-container-high text-on-surface transition-colors"
-            >
-              <Navigation className="w-5 h-5 text-secondary" />
-            </button>
+            {liveMapEnabled && (
+              <button
+                type="button"
+                onClick={() => onNavigate('live-fleet-map')}
+                aria-label="خريطة التتبع المباشر"
+                className="relative w-11 h-11 flex items-center justify-center rounded-xl bg-surface-container hover:bg-surface-container-high text-on-surface transition-colors"
+              >
+                <Navigation className="w-5 h-5 text-secondary" />
+              </button>
+            )}
             {onRefresh && (
               <button
                 type="button"
@@ -192,7 +227,7 @@ export const Shell: React.FC<ShellProps> = ({
         <div className="hidden lg:flex items-center justify-between px-8 h-16 border-b border-outline-variant/15 bg-surface/95 sticky top-0 z-30">
           <div className="flex items-center gap-3 text-sm text-on-surface-variant">
             <span className="font-bold text-on-surface">{merchant?.storeName || 'حساب التاجر'}</span>
-            {merchant?.branchName && (
+            {!isSingleBranch && merchant?.branchName && (
               <>
                 <span aria-hidden="true">·</span>
                 <span>{merchant.branchName}</span>
@@ -235,8 +270,8 @@ export const Shell: React.FC<ShellProps> = ({
         aria-label="شريط التنقل السفلي"
         className="lg:hidden fixed bottom-0 inset-x-0 z-40 pb-safe bg-surface-container-lowest/95 shadow-[0_-2px_16px_rgba(0,0,0,0.4)] border-t border-outline-variant/10"
       >
-        <div className="grid grid-cols-5 items-center h-16 px-1">
-          {NAV_ITEMS.map((item) => {
+        <div className={`grid ${liveMapEnabled ? 'grid-cols-5' : 'grid-cols-4'} items-center h-16 px-1`}>
+          {visibleNavItems.map((item) => {
             const isActive = activeRoute === item.id;
             const isCenterFab = item.id === 'create-dispatch-order';
             const IconComponent = item.Icon;

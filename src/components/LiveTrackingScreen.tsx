@@ -27,7 +27,6 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CLIENT_POLL_MS, CLIENT_POLL_SECONDS } from '../config/polling';
-import { ASSETS } from '../data/assets';
 import { useRefreshCooldown } from '../hooks/useRefreshCooldown';
 import { useSolarMapTheme } from '../hooks/useSolarMapTheme';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
@@ -196,6 +195,8 @@ interface LiveTrackingScreenProps {
   initialShipment?: Shipment | null;
   branding?: TenantBranding | null;
   currencySymbol?: string;
+  isSingleBranch?: boolean;
+  liveMapEnabled?: boolean;
   onBack: () => void;
   onCopyAwb: (awb: string) => void;
   onExpandMap: (trackingNumber: string) => void;
@@ -208,6 +209,8 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
   initialShipment,
   branding,
   currencySymbol,
+  isSingleBranch = false,
+  liveMapEnabled = true,
   onBack,
   onCopyAwb,
   onExpandMap,
@@ -325,7 +328,7 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
   const trackingNumberForRefresh = shipment?.trackingNumber || '';
 
   useVisibilityPolling({
-    enabled: effectiveMapMode === 'live' && Boolean(trackingNumberForRefresh),
+    enabled: liveMapEnabled && effectiveMapMode === 'live' && Boolean(trackingNumberForRefresh),
     onPoll: () => refreshLiveLocation(trackingNumberForRefresh),
     lastFetchAtRef,
     intervalMs: CLIENT_POLL_MS,
@@ -436,12 +439,7 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
             </button>
             <div className="w-8 h-8 rounded-lg bg-white p-1 flex items-center justify-center ring-1 ring-secondary/30">
               <SafeImage
-                src={
-                  shipment?.companyLogoUrl ||
-                  activeBranding?.logoUrl ||
-                  ASSETS.webstackLogo
-                }
-                fallbackSrc={ASSETS.webstackLogo}
+                src={shipment?.companyLogoUrl || activeBranding?.logoUrl || ''}
                 alt={shipment?.companyName || activeBranding?.name || 'بوابة التاجر'}
                 className="w-full h-full object-contain"
                 fallbackIcon="local_shipping"
@@ -581,8 +579,8 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                   </div>
                 </div>
 
-                {/* Live Field Tracking Card */}
-                {(() => {
+                {/* Live Field Tracking Card (Hidden when live_map_enabled is false) */}
+                {liveMapEnabled && (() => {
                   const hasValidCoords =
                     (effectiveMapLocation.mode === 'live' ||
                       effectiveMapLocation.mode === 'locked') &&
@@ -1047,7 +1045,8 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
       )}
 
       {/* Fullscreen Interactive Leaflet Map Modal */}
-      {isMapExpanded &&
+      {liveMapEnabled &&
+        isMapExpanded &&
         shipment &&
         (effectiveMapLocation.mode === 'live' || effectiveMapLocation.mode === 'locked') &&
         typeof effectiveMapLocation.lat === 'number' &&
@@ -1188,6 +1187,7 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
           shipmentId={shipment.id}
           fallbackShipment={shipment}
           branding={activeBranding}
+          isSingleBranch={isSingleBranch}
           currencySymbol={activeCurrency}
           onClose={() => setPrintModalOpen(false)}
         />

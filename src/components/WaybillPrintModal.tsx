@@ -2,7 +2,6 @@ import { Printer, RefreshCw, X } from 'lucide-react';
 import QRCode from 'qrcode';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ASSETS } from '../data/assets';
 import {
   ApiError,
   fetchShipmentDetails,
@@ -17,6 +16,7 @@ interface WaybillPrintModalProps {
   fallbackShipment?: Partial<Shipment> | null;
   merchant?: MerchantProfile | null;
   branding?: TenantBranding | null;
+  isSingleBranch?: boolean;
   currencySymbol?: string;
   onClose: () => void;
 }
@@ -52,6 +52,7 @@ export const WaybillPrintModal: React.FC<WaybillPrintModalProps> = ({
   fallbackShipment,
   merchant,
   branding,
+  isSingleBranch,
   onClose,
 }) => {
   const [shipment, setShipment] = useState<Partial<Shipment> | null>(
@@ -70,6 +71,14 @@ export const WaybillPrintModal: React.FC<WaybillPrintModalProps> = ({
     () => branding || getStoredTenantBranding(activeMerchant?.tenantSlug),
     [branding, activeMerchant?.tenantSlug]
   );
+
+  const hideBranch =
+    isSingleBranch ??
+    activeMerchant?.isSingleBranch ??
+    activeBranding?.isSingleBranch ??
+    (activeBranding?.branchMode === 'single' || activeBranding?.branchMode === 'single_map'
+      ? true
+      : false);
 
   useEffect(() => {
     document.body.classList.add('waybill-modal-open');
@@ -183,7 +192,7 @@ export const WaybillPrintModal: React.FC<WaybillPrintModalProps> = ({
     shipment?.companyLogoUrl ||
     activeBranding?.logoUrl ||
     activeMerchant?.companyLogoUrl ||
-    ASSETS.webstackLogo;
+    '';
   const senderName =
     shipment?.merchantName || activeMerchant?.storeName || 'حساب التاجر';
   const senderPhone = shipment?.merchantPhone || activeMerchant?.phone || '—';
@@ -271,7 +280,6 @@ export const WaybillPrintModal: React.FC<WaybillPrintModalProps> = ({
                   <div className="w-9 h-9 sm:w-12 sm:h-12 flex items-center justify-center">
                     <SafeImage
                       src={companyLogo}
-                      fallbackSrc={ASSETS.webstackLogo}
                       alt={companyName}
                       className="w-full h-full object-contain"
                       fallbackIcon="local_shipping"
@@ -316,14 +324,20 @@ export const WaybillPrintModal: React.FC<WaybillPrintModalProps> = ({
                 </div>
               </div>
 
-              {/* 4-Column Meta Strip */}
-              <div className="grid grid-cols-4 border border-black mb-2.5 text-center text-[10px] sm:text-[13px] font-bold text-black leading-snug">
+              {/* Meta Strip (3 columns in single-branch modes, 4 in multi-branch) */}
+              <div
+                className={`grid ${
+                  hideBranch ? 'grid-cols-3' : 'grid-cols-4'
+                } border border-black mb-2.5 text-center text-[10px] sm:text-[13px] font-bold text-black leading-snug`}
+              >
                 <div className="border-l border-black p-1.5 sm:p-2 flex items-center justify-center break-words">
                   <span>كود التاجر: {merchantCode}</span>
                 </div>
-                <div className="border-l border-black p-1.5 sm:p-2 flex items-center justify-center break-words">
-                  <span>الفرع: {branchName}</span>
-                </div>
+                {!hideBranch && (
+                  <div className="border-l border-black p-1.5 sm:p-2 flex items-center justify-center break-words">
+                    <span>الفرع: {branchName}</span>
+                  </div>
+                )}
                 <div className="border-l border-black p-1.5 sm:p-2 flex items-center justify-center break-words">
                   <span>إلى: {destinationSummary}</span>
                 </div>

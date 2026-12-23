@@ -1,5 +1,6 @@
 import {
   AreaOption,
+  BranchMode,
   BranchOption,
   DashboardData,
   FinanceResponse,
@@ -271,6 +272,50 @@ export function setStoredTenantBranding(branding: TenantBranding): void {
     primaryColor: branding.primaryColor || existing?.primaryColor,
     currencySymbol: branding.currencySymbol || existing?.currencySymbol,
     supportPhone: branding.supportPhone || existing?.supportPhone,
+    branchMode: branding.branchMode ?? existing?.branchMode,
+    isSingleBranch: branding.isSingleBranch ?? existing?.isSingleBranch,
+    liveMapEnabled: branding.liveMapEnabled ?? existing?.liveMapEnabled,
+  };
+  try {
+    localStorage.setItem(getBrandingStorageKey(cleanSlug), JSON.stringify(merged));
+    if (cleanSlug.toLowerCase() !== cleanSlug) {
+      localStorage.setItem(getBrandingStorageKey(cleanSlug.toLowerCase()), JSON.stringify(merged));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function patchStoredTenantModeFlags(
+  slug: string | undefined,
+  flags: {
+    branchMode?: BranchMode;
+    isSingleBranch?: boolean;
+    liveMapEnabled?: boolean;
+  }
+): void {
+  const cleanSlug = (slug ?? getStoredTenantSlug()).trim();
+  if (!cleanSlug) return;
+  if (
+    flags.branchMode === undefined &&
+    flags.isSingleBranch === undefined &&
+    flags.liveMapEnabled === undefined
+  ) {
+    return;
+  }
+  const existing = getStoredTenantBranding(cleanSlug);
+  const merged: TenantBranding = {
+    slug: cleanSlug,
+    name: existing?.name || '',
+    appName: existing?.appName,
+    logoUrl: existing?.logoUrl,
+    apkUrl: existing?.apkUrl,
+    primaryColor: existing?.primaryColor,
+    currencySymbol: existing?.currencySymbol,
+    supportPhone: existing?.supportPhone,
+    branchMode: flags.branchMode ?? existing?.branchMode,
+    isSingleBranch: flags.isSingleBranch ?? existing?.isSingleBranch,
+    liveMapEnabled: flags.liveMapEnabled ?? existing?.liveMapEnabled,
   };
   try {
     localStorage.setItem(getBrandingStorageKey(cleanSlug), JSON.stringify(merged));
@@ -948,6 +993,88 @@ function firstInOrderedContainers(
   return undefined;
 }
 
+function normalizeBranchMode(raw: unknown): BranchMode | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const clean = raw.trim().toLowerCase().replace(/-/g, '_');
+  if (clean === 'single' || clean === 'single_branch') return 'single';
+  if (clean === 'single_map' || clean === 'single_branch_map' || clean === 'single_with_map') {
+    return 'single_map';
+  }
+  if (clean === 'multi' || clean === 'multi_branch' || clean === 'multiple') return 'multi';
+  return undefined;
+}
+
+function expandModeContainers(
+  containers: Array<Record<string, unknown> | null | undefined>
+): Array<Record<string, unknown>> {
+  const expanded: Array<Record<string, unknown>> = [];
+  for (const c of containers) {
+    if (!c || typeof c !== 'object') continue;
+    if (c.branding && typeof c.branding === 'object') {
+      expanded.push(c.branding as Record<string, unknown>);
+    }
+    if (c.tenant && typeof c.tenant === 'object') {
+      expanded.push(c.tenant as Record<string, unknown>);
+    }
+    if (c.features && typeof c.features === 'object') {
+      expanded.push(c.features as Record<string, unknown>);
+    }
+    if (c.settings && typeof c.settings === 'object') {
+      expanded.push(c.settings as Record<string, unknown>);
+    }
+    if (c.meta && typeof c.meta === 'object') {
+      expanded.push(c.meta as Record<string, unknown>);
+    }
+    expanded.push(c);
+  }
+  return expanded;
+}
+
+export function extractTenantModeFlags(
+  ...containers: Array<Record<string, unknown> | null | undefined>
+): {
+  branchMode?: BranchMode;
+  isSingleBranch?: boolean;
+  liveMapEnabled?: boolean;
+} {
+  const ordered = expandModeContainers(containers);
+  let branchMode: BranchMode | undefined;
+  let explicitSingle: boolean | undefined;
+  let explicitLiveMap: boolean | undefined;
+
+  for (const obj of ordered) {
+    if (branchMode === undefined) {
+      branchMode = normalizeBranchMode(obj.branch_mode ?? obj.branchMode);
+    }
+    if (explicitSingle === undefined) {
+      explicitSingle = boolVal(obj.is_single_branch ?? obj.isSingleBranch);
+    }
+    if (explicitLiveMap === undefined) {
+      explicitLiveMap = boolVal(
+        obj.live_map_enabled ?? obj.liveMapEnabled ?? obj.map_enabled ?? obj.mapEnabled
+      );
+    }
+  }
+
+  let isSingleBranch = explicitSingle;
+  let liveMapEnabled = explicitLiveMap;
+
+  if (branchMode === 'single') {
+    if (isSingleBranch === undefined) isSingleBranch = true;
+    if (liveMapEnabled === undefined) liveMapEnabled = false;
+  } else if (branchMode === 'single_map') {
+    if (isSingleBranch === undefined) isSingleBranch = true;
+    if (liveMapEnabled === undefined) liveMapEnabled = true;
+  } else if (branchMode === 'multi') {
+    if (isSingleBranch === undefined) isSingleBranch = false;
+    if (liveMapEnabled === undefined) liveMapEnabled = true;
+  } else if (isSingleBranch !== undefined && liveMapEnabled !== undefined) {
+    branchMode = isSingleBranch ? (liveMapEnabled ? 'single_map' : 'single') : 'multi';
+  }
+
+  return { branchMode, isSingleBranch, liveMapEnabled };
+}
+
 function extractTenantBrandingFromContainers(
   fallbackSlug?: string,
   ...containers: Array<Record<string, unknown> | null | undefined>
@@ -1029,22 +1156,29 @@ function extractTenantBrandingFromContainers(
     'hotline',
   ]);
 
+  const modeFlags = extractTenantModeFlags(...ordered);
   const logoUrl = sanitizeExternalAssetUrl(rawLogoUrl);
   const apkUrl = sanitizeExternalAssetUrl(rawApkUrl);
 
-  if (!slug || (!name && !logoUrl && !apkUrl)) {
+  const hasModeFlags =
+    modeFlags.branchMode !== undefined ||
+    modeFlags.isSingleBranch !== undefined ||
+    modeFlags.liveMapEnabled !== undefined;
+
+  if (!slug || (!name && !logoUrl && !apkUrl && !hasModeFlags)) {
     return null;
   }
 
   return {
     slug,
-    name: name || slug,
+    name: name || '',
     appName,
     logoUrl,
     apkUrl,
     primaryColor,
     currencySymbol,
     supportPhone,
+    ...modeFlags,
   };
 }
 
@@ -1067,6 +1201,7 @@ function mapMerchantProfile(
       return list;
     });
   const branding = extractTenantBrandingFromContainers(tenantSlug, ...brandingContainers);
+  const modeFlags = extractTenantModeFlags(raw, ...extraContainers);
   return {
     storeName: str(
       raw.store_name || raw.company_name || raw.business_name || raw.name || raw.username,
@@ -1078,12 +1213,15 @@ function mapMerchantProfile(
     email: str(raw.email, ''),
     code: str(raw.code || raw.client_code || raw.id, ''),
     tenantSlug,
-    companyName: branding?.name,
+    companyName: branding?.name || undefined,
     companyLogoUrl: branding?.logoUrl,
     currencySymbol,
     availableBalance: num(raw.available_balance ?? raw.balance ?? raw.wallet_balance),
     pendingBalance: num(raw.pending_balance ?? raw.cod_pending ?? raw.under_collection),
     monthlyCollected: num(raw.monthly_collected ?? raw.total_collected ?? raw.month_sales),
+    branchMode: modeFlags.branchMode ?? branding?.branchMode,
+    isSingleBranch: modeFlags.isSingleBranch ?? branding?.isSingleBranch,
+    liveMapEnabled: modeFlags.liveMapEnabled ?? branding?.liveMapEnabled,
   };
 }
 
@@ -1186,10 +1324,18 @@ export async function loginMerchant(
   const merchant = mapMerchantProfile(userObj, data, res);
   if (resolvedSlug) {
     merchant.tenantSlug = resolvedSlug;
+    patchStoredTenantModeFlags(resolvedSlug, {
+      branchMode: merchant.branchMode,
+      isSingleBranch: merchant.isSingleBranch,
+      liveMapEnabled: merchant.liveMapEnabled,
+    });
   }
   if (syncedBranding) {
-    merchant.companyName = syncedBranding.name;
-    merchant.companyLogoUrl = syncedBranding.logoUrl;
+    if (syncedBranding.name) merchant.companyName = syncedBranding.name;
+    if (syncedBranding.logoUrl) merchant.companyLogoUrl = syncedBranding.logoUrl;
+    merchant.branchMode = merchant.branchMode ?? syncedBranding.branchMode;
+    merchant.isSingleBranch = merchant.isSingleBranch ?? syncedBranding.isSingleBranch;
+    merchant.liveMapEnabled = merchant.liveMapEnabled ?? syncedBranding.liveMapEnabled;
   }
 
   setStoredToken(token);
@@ -1237,7 +1383,8 @@ function parseRegistrationMetaPayload(res: Record<string, unknown>): Registratio
         .filter((b) => b.id && b.name)
     : [];
 
-  return { governorates, branches };
+  const modeFlags = extractTenantModeFlags(data, res);
+  return { governorates, branches, ...modeFlags };
 }
 
 export async function fetchRegistrationMeta(
@@ -1256,12 +1403,20 @@ export async function fetchRegistrationMeta(
     signal,
   });
 
-  const returnedSlug = extractTenantSlug(res, (res.data as Record<string, unknown>) || null);
+  const data = (res.data as Record<string, unknown>) || null;
+  const returnedSlug = extractTenantSlug(res, data);
+  const resolvedSlug = returnedSlug || cleanSlug;
   if (returnedSlug) {
     setStoredTenantSlug(returnedSlug);
   }
 
-  return parseRegistrationMetaPayload(res);
+  const parsed = parseRegistrationMetaPayload(res);
+  patchStoredTenantModeFlags(resolvedSlug, {
+    branchMode: parsed.branchMode,
+    isSingleBranch: parsed.isSingleBranch,
+    liveMapEnabled: parsed.liveMapEnabled,
+  });
+  return parsed;
 }
 
 export async function registerMerchant(
@@ -1277,9 +1432,14 @@ export async function registerMerchant(
     username: payload.username,
     password: payload.password,
     address: payload.address,
-    address_lat: payload.address_lat,
-    address_lng: payload.address_lng,
   };
+
+  if (typeof payload.address_lat === 'number' && !Number.isNaN(payload.address_lat) && payload.address_lat !== 0) {
+    cleanPayload.address_lat = payload.address_lat;
+  }
+  if (typeof payload.address_lng === 'number' && !Number.isNaN(payload.address_lng) && payload.address_lng !== 0) {
+    cleanPayload.address_lng = payload.address_lng;
+  }
 
   if (payload.governorate_id) {
     cleanPayload.governorate_id = payload.governorate_id;
@@ -1594,7 +1754,11 @@ export async function fetchMeta(): Promise<MetaResponse> {
     };
   });
 
-  return { governorates, areas, services, currencySymbol };
+  const modeFlags = extractTenantModeFlags(data, res);
+  if (returnedTenantSlug || getStoredTenantSlug()) {
+    patchStoredTenantModeFlags(returnedTenantSlug || getStoredTenantSlug(), modeFlags);
+  }
+  return { governorates, areas, services, currencySymbol, ...modeFlags };
 }
 
 export async function calculatePrice(params: {
@@ -2106,9 +2270,17 @@ export async function fetchProfile(): Promise<MerchantProfile> {
     );
     if (syncedBranding) {
       setStoredTenantBranding(syncedBranding);
-      mapped.companyName = syncedBranding.name;
-      mapped.companyLogoUrl = syncedBranding.logoUrl;
+      if (syncedBranding.name) mapped.companyName = syncedBranding.name;
+      if (syncedBranding.logoUrl) mapped.companyLogoUrl = syncedBranding.logoUrl;
+      mapped.branchMode = mapped.branchMode ?? syncedBranding.branchMode;
+      mapped.isSingleBranch = mapped.isSingleBranch ?? syncedBranding.isSingleBranch;
+      mapped.liveMapEnabled = mapped.liveMapEnabled ?? syncedBranding.liveMapEnabled;
     }
+    patchStoredTenantModeFlags(resolvedSlug, {
+      branchMode: mapped.branchMode,
+      isSingleBranch: mapped.isSingleBranch,
+      liveMapEnabled: mapped.liveMapEnabled,
+    });
   }
   setStoredMerchant(mapped);
   return mapped;

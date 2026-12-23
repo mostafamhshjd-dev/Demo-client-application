@@ -118,9 +118,13 @@ export default function App() {
       const cleanSlug = (tenantBranding?.slug || activeTenantSlug || '').trim();
       const rawBase = import.meta.env.BASE_URL || './';
       const baseUrl = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+      const hasTenantName = Boolean(tenantBranding?.name?.trim());
+      const hasTenantLogo = Boolean(tenantBranding?.logoUrl?.trim());
 
-      const nextTitle = tenantBranding?.name
-        ? `${tenantBranding.name} — بوابة التاجر`
+      const nextTitle = hasTenantName
+        ? `${tenantBranding!.name} — بوابة التاجر`
+        : cleanSlug
+        ? 'بوابة التاجر'
         : 'بوابة التاجر اللوجستية';
       document.title = nextTitle;
 
@@ -133,7 +137,10 @@ export default function App() {
         'meta[name="apple-mobile-web-app-title"]'
       );
       if (appleTitle) {
-        appleTitle.content = tenantBranding?.appName || tenantBranding?.name || 'بوابة التاجر';
+        appleTitle.content =
+          tenantBranding?.appName?.trim() ||
+          tenantBranding?.name?.trim() ||
+          'بوابة التاجر';
       }
 
       const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
@@ -143,15 +150,19 @@ export default function App() {
 
       const appleTouchIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
       if (appleTouchIcon) {
-        appleTouchIcon.href = tenantBranding?.logoUrl || `${baseUrl}apple-touch-icon.png`;
+        if (hasTenantLogo) {
+          appleTouchIcon.href = tenantBranding!.logoUrl!;
+        } else if (!cleanSlug) {
+          appleTouchIcon.href = `${baseUrl}apple-touch-icon.png`;
+        }
       }
 
       const faviconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
       if (faviconLink) {
-        if (tenantBranding?.logoUrl) {
-          faviconLink.href = tenantBranding.logoUrl;
+        if (hasTenantLogo) {
+          faviconLink.href = tenantBranding!.logoUrl!;
           faviconLink.removeAttribute('type');
-        } else {
+        } else if (!cleanSlug) {
           faviconLink.href = `${baseUrl}icon.svg`;
           faviconLink.type = 'image/svg+xml';
         }
@@ -220,6 +231,28 @@ export default function App() {
   const isAuthenticatedView =
     activeRoute !== 'merchant-login' && activeRoute !== 'merchant-register';
 
+  const effectiveBranchMode =
+    merchant.branchMode ?? tenantBranding?.branchMode;
+
+  const isSingleBranch =
+    merchant.isSingleBranch ??
+    tenantBranding?.isSingleBranch ??
+    (effectiveBranchMode === 'single' || effectiveBranchMode === 'single_map'
+      ? true
+      : false);
+
+  // Never hide the map solely because isSingleBranch === true; rely on live_map_enabled
+  const liveMapEnabled =
+    merchant.liveMapEnabled ??
+    tenantBranding?.liveMapEnabled ??
+    (effectiveBranchMode === 'single' ? false : true);
+
+  useEffect(() => {
+    if (!liveMapEnabled && activeRoute === 'live-fleet-map') {
+      setActiveRoute('merchant-dashboard');
+    }
+  }, [liveMapEnabled, activeRoute]);
+
   useEffect(() => {
     if (isAuthenticatedView && getStoredToken()) {
       void loadDashboardAndProfile();
@@ -227,13 +260,14 @@ export default function App() {
   }, [isAuthenticatedView, loadDashboardAndProfile]);
 
   const navigateTo = (route: RouteId) => {
-    if (route !== 'shipment-live-tracking') {
+    const safeRoute = !liveMapEnabled && route === 'live-fleet-map' ? 'merchant-dashboard' : route;
+    if (safeRoute !== 'shipment-live-tracking') {
       setPreviousRoute(activeRoute === 'shipment-live-tracking' ? previousRoute : activeRoute);
     }
-    if (route === 'shipments-hub' && activeRoute !== 'merchant-dashboard') {
+    if (safeRoute === 'shipments-hub' && activeRoute !== 'merchant-dashboard') {
       setShipmentsHubScope('active');
     }
-    setActiveRoute(route);
+    setActiveRoute(safeRoute);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -337,9 +371,12 @@ export default function App() {
           initialShipment={selectedShipment}
           branding={tenantBranding}
           currencySymbol={activeCurrency}
+          isSingleBranch={isSingleBranch}
+          liveMapEnabled={liveMapEnabled}
           onBack={() => setActiveRoute(previousRoute)}
           onCopyAwb={handleCopyAwb}
           onExpandMap={(trackingNumber) => {
+            if (!liveMapEnabled) return;
             setMapTrackingNumber(trackingNumber);
             setActiveRoute('live-fleet-map');
           }}
@@ -362,12 +399,18 @@ export default function App() {
       onNavigate={navigateTo}
       merchant={merchant}
       branding={tenantBranding}
+      brandingLoading={brandingLoading}
+      isSingleBranch={isSingleBranch}
+      liveMapEnabled={liveMapEnabled}
       onRefresh={() => void loadDashboardAndProfile()}
       toastMessage={toastMessage}
     >
       {activeRoute === 'merchant-dashboard' && (
         <DashboardScreen
           merchant={merchant}
+          branding={tenantBranding}
+          isSingleBranch={isSingleBranch}
+          liveMapEnabled={liveMapEnabled}
           data={dashboardData}
           loading={dashboardLoading}
           error={dashboardError}
@@ -385,6 +428,9 @@ export default function App() {
       {activeRoute === 'shipments-hub' && (
         <ShipmentsHubScreen
           initialScope={shipmentsHubScope}
+          branding={tenantBranding}
+          isSingleBranch={isSingleBranch}
+          liveMapEnabled={liveMapEnabled}
           onCopyAwb={handleCopyAwb}
           onTrackShipment={handleTrackShipment}
           onNavigate={navigateTo}
@@ -395,6 +441,9 @@ export default function App() {
       {activeRoute === 'create-dispatch-order' && (
         <CreateOrderScreen
           currencySymbol={activeCurrency}
+          branding={tenantBranding}
+          isSingleBranch={isSingleBranch}
+          liveMapEnabled={liveMapEnabled}
           onShipmentCreated={({ id }) => {
             void loadDashboardAndProfile();
             if (id) {
@@ -410,7 +459,7 @@ export default function App() {
         />
       )}
 
-      {activeRoute === 'live-fleet-map' && (
+      {activeRoute === 'live-fleet-map' && liveMapEnabled && (
         <LiveFleetMapScreen
           recentShipments={dashboardData?.recentShipments || []}
           initialTrackingNumber={mapTrackingNumber}
@@ -423,9 +472,17 @@ export default function App() {
         <WalletAccountScreen
           merchant={merchant}
           branding={tenantBranding}
+          isSingleBranch={isSingleBranch}
           isDarkMode={isDarkMode}
           onToggleTheme={handleToggleTheme}
-          onMerchantLoaded={handleMerchantLoaded}
+          onMerchantLoaded={(prof) => {
+            handleMerchantLoaded(prof);
+            const resolvedSlug = prof.tenantSlug || getStoredTenantSlug();
+            if (resolvedSlug) {
+              const updatedBranding = getStoredTenantBranding(resolvedSlug);
+              if (updatedBranding) setTenantBranding(updatedBranding);
+            }
+          }}
           onLogout={handleWalletLogout}
           onNavigate={navigateTo}
           onShowToast={showToast}

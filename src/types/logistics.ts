@@ -9,6 +9,7 @@ export type RouteId =
   | 'merchant-register';
 
 export type IntakeType = 'pickup' | 'dropoff';
+export type BranchMode = 'single' | 'single_map' | 'multi';
 
 export interface TrackingStep {
   title: string;
@@ -118,6 +119,9 @@ export interface MetaResponse {
   areas: AreaOption[];
   services: ServiceOption[];
   currencySymbol?: string;
+  branchMode?: BranchMode;
+  isSingleBranch?: boolean;
+  liveMapEnabled?: boolean;
 }
 
 export interface PriceCalculation {
@@ -210,6 +214,9 @@ export interface TenantBranding {
   primaryColor?: string;
   currencySymbol?: string;
   supportPhone?: string;
+  branchMode?: BranchMode;
+  isSingleBranch?: boolean;
+  liveMapEnabled?: boolean;
 }
 
 export interface MerchantProfile {
@@ -226,6 +233,9 @@ export interface MerchantProfile {
   availableBalance: number;
   pendingBalance: number;
   monthlyCollected: number;
+  branchMode?: BranchMode;
+  isSingleBranch?: boolean;
+  liveMapEnabled?: boolean;
 }
 
 export interface BranchOption {
@@ -237,6 +247,9 @@ export interface BranchOption {
 export interface RegistrationMetaResponse {
   governorates: GovernorateOption[];
   branches: BranchOption[];
+  branchMode?: BranchMode;
+  isSingleBranch?: boolean;
+  liveMapEnabled?: boolean;
 }
 
 export interface RegistrationPayload {
@@ -248,8 +261,8 @@ export interface RegistrationPayload {
   username: string;
   password: string;
   address: string;
-  address_lat: number;
-  address_lng: number;
+  address_lat?: number;
+  address_lng?: number;
   governorate_id?: string;
   requested_branch_id?: string;
   email?: string;

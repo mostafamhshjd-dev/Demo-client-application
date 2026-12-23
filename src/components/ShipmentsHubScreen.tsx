@@ -26,11 +26,14 @@ import {
   fetchShipments,
   getStoredCurrencySymbol,
 } from '../services/api';
-import { RouteId, Shipment } from '../types/logistics';
+import { RouteId, Shipment, TenantBranding } from '../types/logistics';
 import { WaybillPrintModal } from './WaybillPrintModal';
 
 interface ShipmentsHubScreenProps {
   initialScope?: 'active' | 'returns' | 'all';
+  branding?: TenantBranding | null;
+  isSingleBranch?: boolean;
+  liveMapEnabled?: boolean;
   onCopyAwb: (awb: string) => void;
   onTrackShipment: (shipment: Shipment) => void;
   onNavigate: (route: RouteId) => void;
@@ -48,6 +51,9 @@ const STATUS_CHIPS: { id: string; label: string; statusId: string }[] = [
 
 export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
   initialScope = 'active',
+  branding,
+  isSingleBranch = false,
+  liveMapEnabled = true,
   onCopyAwb,
   onTrackShipment,
   onNavigate,
@@ -269,28 +275,30 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
       </div>
 
       {/* Fleet Map Link Banner */}
-      <div className="flex items-center justify-between p-3 bg-gradient-to-r from-primary-container via-surface-container-low to-surface-container-low rounded-xl shadow-sm gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-lg bg-primary/15 flex items-center justify-center text-primary shrink-0">
-            <BadgeCheck className="w-5 h-5" />
+      {liveMapEnabled && (
+        <div className="flex items-center justify-between p-3 bg-gradient-to-r from-primary-container via-surface-container-low to-surface-container-low rounded-xl shadow-sm gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-lg bg-primary/15 flex items-center justify-center text-primary shrink-0">
+              <BadgeCheck className="w-5 h-5" />
+            </div>
+            <div className="flex flex-col">
+              <span className="text-sm font-bold text-on-surface leading-tight">
+                متابعة الشحنات عبر الخريطة
+              </span>
+              <span className="text-xs text-on-surface-variant">
+                تتبع حي برقم البوليصة لمعرفة المسار وموقع التوصيل
+              </span>
+            </div>
           </div>
-          <div className="flex flex-col">
-            <span className="text-sm font-bold text-on-surface leading-tight">
-              متابعة الشحنات عبر الخريطة
-            </span>
-            <span className="text-xs text-on-surface-variant">
-              تتبع حي برقم البوليصة لمعرفة المسار وموقع التوصيل
-            </span>
-          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('live-fleet-map')}
+            className="px-3.5 py-2 rounded-lg bg-primary-container hover:bg-surface-container-high text-primary text-xs font-bold active:scale-95 transition-all whitespace-nowrap shrink-0"
+          >
+            الخريطة
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigate('live-fleet-map')}
-          className="px-3.5 py-2 rounded-lg bg-primary-container hover:bg-surface-container-high text-primary text-xs font-bold active:scale-95 transition-all whitespace-nowrap shrink-0"
-        >
-          الخريطة
-        </button>
-      </div>
+      )}
 
       {/* Error State */}
       {error && (
@@ -488,6 +496,8 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
         <WaybillPrintModal
           shipmentId={printShipment.id}
           fallbackShipment={printShipment}
+          branding={branding}
+          isSingleBranch={isSingleBranch}
           currencySymbol={printShipment.currencySymbol || listCurrency}
           onClose={() => setPrintShipment(null)}
         />

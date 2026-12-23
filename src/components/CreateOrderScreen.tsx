@@ -40,6 +40,7 @@ import {
   IntakeType,
   PriceCalculation,
   ServiceOption,
+  TenantBranding,
 } from '../types/logistics';
 import {
   parseCoordinatesFromInput,
@@ -51,6 +52,9 @@ import { WaybillPrintModal } from './WaybillPrintModal';
 
 interface CreateOrderScreenProps {
   currencySymbol?: string;
+  branding?: TenantBranding | null;
+  isSingleBranch?: boolean;
+  liveMapEnabled?: boolean;
   onShipmentCreated: (result: { id: string; trackingNumber: string }) => void;
   onShowToast: (msg: string) => void;
 }
@@ -59,6 +63,9 @@ const DEFAULT_CENTER = { lat: 30.0444, lng: 31.2357 };
 
 export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
   currencySymbol,
+  branding,
+  isSingleBranch = false,
+  liveMapEnabled = true,
   onShipmentCreated,
   onShowToast,
 }) => {
@@ -195,9 +202,16 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     return () => clearTimeout(timer);
   }, [governorateId, areaId, weight, shipmentValue, paymentMethod, serviceId]);
 
-  // Initialize Leaflet Map for Recipient Location Picker
+  // Initialize Leaflet Map for Recipient Location Picker only when liveMapEnabled is true
   useEffect(() => {
-    if (createdResult) return;
+    if (createdResult || !liveMapEnabled) {
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.remove();
+        mapInstanceRef.current = null;
+        markerRef.current = null;
+      }
+      return;
+    }
     const container = mapContainerRef.current;
     if (!container || mapInstanceRef.current) return;
 
@@ -234,10 +248,11 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       mapInstanceRef.current = null;
       markerRef.current = null;
     };
-  }, [createdResult]);
+  }, [createdResult, liveMapEnabled]);
 
   // Sync draggable pin on Leaflet map
   useEffect(() => {
+    if (!liveMapEnabled) return;
     const map = mapInstanceRef.current;
     if (!map) return;
 
@@ -322,6 +337,12 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 
   // Scoped server-side geocode search restricted to selected governorate & area
   useEffect(() => {
+    if (!liveMapEnabled) {
+      setSuggestions([]);
+      setSuggestionsOpen(false);
+      setSearchHint(null);
+      return;
+    }
     const query = geocodeQuery.trim();
     if (query.length < 2 || !governorateId) {
       setSuggestions([]);
@@ -370,7 +391,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [geocodeQuery, governorateId, areaId]);
+  }, [liveMapEnabled, geocodeQuery, governorateId, areaId]);
 
   const handleRunScopedSearch = async () => {
     const query = geocodeQuery.trim();
@@ -576,7 +597,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         notes: notes.trim() || undefined,
       };
 
-      const selectedPin = confirmedCoords ?? (hasMovedPin ? draftCoords : null);
+      const selectedPin = liveMapEnabled ? (confirmedCoords ?? (hasMovedPin ? draftCoords : null)) : null;
       if (selectedPin) {
         const destLat = Number(selectedPin.lat);
         const destLng = Number(selectedPin.lng);
@@ -639,6 +660,8 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         {printModalOpen && (
           <WaybillPrintModal
             shipmentId={createdResult.id}
+            branding={branding}
+            isSingleBranch={isSingleBranch}
             currencySymbol={activeCurrency}
             fallbackShipment={{
               id: createdResult.id,
@@ -903,7 +926,8 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             </div>
           </div>
 
-          {/* 3-Way Recipient Location Box + Confirm Button */}
+          {/* 3-Way Recipient Location Box + Confirm Button (Hidden when live_map_enabled is false) */}
+          {liveMapEnabled && (
           <div className="bg-surface-container-low rounded-xl p-3.5 border border-outline-variant/20 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -1053,6 +1077,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
               )}
             </button>
           </div>
+          )}
         </div>
 
         {/* Right Column: Package Manifest & Pricing Engine */}

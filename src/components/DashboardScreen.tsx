@@ -20,11 +20,14 @@ import {
 } from 'lucide-react';
 import React, { useState } from 'react';
 import { getStoredCurrencySymbol } from '../services/api';
-import { DashboardData, MerchantProfile, RouteId, Shipment } from '../types/logistics';
+import { DashboardData, MerchantProfile, RouteId, Shipment, TenantBranding } from '../types/logistics';
 import { WaybillPrintModal } from './WaybillPrintModal';
 
 interface DashboardScreenProps {
   merchant: MerchantProfile;
+  branding?: TenantBranding | null;
+  isSingleBranch?: boolean;
+  liveMapEnabled?: boolean;
   data: DashboardData | null;
   loading: boolean;
   error: string | null;
@@ -37,6 +40,9 @@ interface DashboardScreenProps {
 
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   merchant,
+  branding,
+  isSingleBranch = false,
+  liveMapEnabled = true,
   data,
   loading,
   error,
@@ -75,15 +81,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               </h1>
               <div className="flex flex-wrap items-center gap-2 text-on-surface-variant text-xs mt-1">
                 {merchant.ownerName && (
+                  <span className="text-on-surface font-medium">{merchant.ownerName}</span>
+                )}
+                {!isSingleBranch && (
                   <>
-                    <span className="text-on-surface font-medium">{merchant.ownerName}</span>
-                    <span aria-hidden="true">·</span>
+                    {merchant.ownerName && <span aria-hidden="true">·</span>}
+                    <span className="inline-flex items-center gap-1">
+                      <Store className="w-3.5 h-3.5 text-secondary" />
+                      {merchant.branchName || 'الفرع الرئيسي'}
+                    </span>
                   </>
                 )}
-                <span className="inline-flex items-center gap-1">
-                  <Store className="w-3.5 h-3.5 text-secondary" />
-                  {merchant.branchName || 'الفرع الرئيسي'}
-                </span>
               </div>
             </div>
             <div className="w-11 h-11 rounded-lg bg-surface-container-high flex items-center justify-center text-primary shadow-sm shrink-0">
@@ -219,7 +227,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             {/* In Transit */}
             <button
               type="button"
-              onClick={() => onNavigate('live-fleet-map')}
+              onClick={() => onNavigate(liveMapEnabled ? 'live-fleet-map' : 'shipments-hub')}
               className="bg-surface-container rounded-lg p-3.5 flex flex-col justify-between shadow-sm text-right hover:bg-surface-container-high transition-colors"
             >
               <div className="flex items-start justify-between w-full">
@@ -427,6 +435,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           shipmentId={printShipment.id}
           fallbackShipment={printShipment}
           merchant={merchant}
+          branding={branding}
+          isSingleBranch={isSingleBranch}
           currencySymbol={printShipment.currencySymbol || activeCurrency}
           onClose={() => setPrintShipment(null)}
         />

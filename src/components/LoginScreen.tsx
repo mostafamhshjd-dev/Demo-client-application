@@ -17,7 +17,6 @@ import {
   UserPlus,
 } from 'lucide-react';
 import React, { useState } from 'react';
-import { ASSETS } from '../data/assets';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   ApiError,
@@ -52,9 +51,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const displayBrandName =
-    branding?.name ||
-    (brandingLoading ? 'جاري تحميل بيانات الشركة...' : 'بوابة التاجر اللوجستية');
+  const hasBrandName = Boolean(branding?.name?.trim());
+  const displayBrandName = branding?.name?.trim() || (activeTenantSlug ? '' : 'بوابة التاجر اللوجستية');
 
   const isPendingError =
     !!errorMsg &&
@@ -114,21 +112,34 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         <div className="flex flex-col items-center text-center mb-6">
           <div className="relative mb-3">
             <div className="w-20 h-20 rounded-2xl bg-white p-2 shadow-xl flex items-center justify-center relative overflow-hidden">
-              <SafeImage
-                src={branding?.logoUrl || ASSETS.webstackLogo}
-                fallbackSrc={ASSETS.webstackLogo}
-                alt={displayBrandName}
-                className="w-16 h-16 object-contain relative z-10"
-                fallbackIcon="local_shipping"
-              />
+              {activeTenantSlug && brandingLoading && !branding?.logoUrl ? (
+                <div className="w-14 h-14 rounded-xl bg-slate-200 animate-pulse" />
+              ) : branding?.logoUrl ? (
+                <SafeImage
+                  src={branding.logoUrl}
+                  alt={displayBrandName || 'شعار الشركة'}
+                  className="w-16 h-16 object-contain relative z-10"
+                  fallbackIcon="local_shipping"
+                />
+              ) : (
+                <Truck className="w-9 h-9 text-slate-400" />
+              )}
             </div>
             <div className="absolute -bottom-1 -left-1 bg-primary text-on-primary rounded-full p-1.5 shadow-md flex items-center justify-center">
               <Truck className="w-3.5 h-3.5" />
             </div>
           </div>
-          <h1 className="text-2xl font-bold text-on-surface mb-1">
-            {displayBrandName}
-          </h1>
+          {hasBrandName ? (
+            <h1 className="text-2xl font-bold text-on-surface mb-1">
+              {displayBrandName}
+            </h1>
+          ) : activeTenantSlug && brandingLoading ? (
+            <div className="h-7 w-44 rounded-lg bg-surface-container-high animate-pulse mb-2" />
+          ) : (
+            <h1 className="text-2xl font-bold text-on-surface mb-1">
+              بوابة التاجر
+            </h1>
+          )}
           <p className="text-sm text-on-surface-variant">
             بوابة التجار والمرسلين المعتمدة لإدارة وتوجيه الشحنات
           </p>
