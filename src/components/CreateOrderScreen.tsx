@@ -45,6 +45,7 @@ import {
 import {
   parseCoordinatesFromInput,
   reverseGeocodeEsri,
+  smartCascadeGeocode,
 } from '../utils/esriGeocoder';
 import { attachEsriWithOsmFallback } from '../utils/leafletTiles';
 import { createPickerPinIcon } from '../utils/mapMarkers';
@@ -107,9 +108,12 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [suggestLoading, setSuggestLoading] = useState(false);
   const [searchHint, setSearchHint] = useState<string | null>(null);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
+  const [regionLocating, setRegionLocating] = useState(false);
   const [confirmingLocation, setConfirmingLocation] = useState(false);
   const lastSuggestionLabelRef = useRef<string>('');
   const lastRegionKeyRef = useRef<string>('');
+  const regionAbortRef = useRef<AbortController | null>(null);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
@@ -232,6 +236,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       setDraftCoords(next);
       setHasMovedPin(true);
       setConfirmedCoords(null);
+      setFallbackNotice(null);
       lastSuggestionLabelRef.current = '';
     });
 
@@ -279,11 +284,12 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         });
         setHasMovedPin(true);
         setConfirmedCoords(null);
+        setFallbackNotice(null);
         lastSuggestionLabelRef.current = '';
       });
       markerRef.current = marker;
     }
-  }, [draftCoords, confirmedCoords]);
+  }, [liveMapEnabled, draftCoords, confirmedCoords]);
 
   const focusMapOnPoint = (lat: number, lng: number, zoom = 15, markPinMoved = true) => {
     const clean = { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
@@ -297,26 +303,28 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     }
   };
 
-  // Automatically center Leaflet map on selected area (or governorate) coordinates
+  // Automatically center Leaflet map on selected area (or governorate) coordinates,
+  // falling back to smart geocoding if server metadata lacks lat/lng.
   useEffect(() => {
-    if (createdResult || !governorateId) return;
+    if (!liveMapEnabled || createdResult || !governorateId) return;
     const regionKey = `${governorateId}:${areaId || ''}`;
+    if (lastRegionKeyRef.current === regionKey) return;
+
+    const isInitialRegion = lastRegionKeyRef.current === '';
+    lastRegionKeyRef.current = regionKey;
+
+    if (regionAbortRef.current) {
+      regionAbortRef.current.abort();
+      regionAbortRef.current = null;
+    }
+
     const hasAreaCoords =
       typeof selectedArea?.lat === 'number' && typeof selectedArea?.lng === 'number';
     const hasGovCoords =
       typeof selectedGovernorate?.lat === 'number' && typeof selectedGovernorate?.lng === 'number';
 
-    if (!hasAreaCoords && !hasGovCoords) return;
-
-    const targetLat = hasAreaCoords ? selectedArea!.lat! : selectedGovernorate!.lat!;
-    const targetLng = hasAreaCoords ? selectedArea!.lng! : selectedGovernorate!.lng!;
-    const targetZoom = hasAreaCoords ? 14 : 12;
-
-    if (lastRegionKeyRef.current !== regionKey) {
-      const isInitialRegion = lastRegionKeyRef.current === '';
-      lastRegionKeyRef.current = regionKey;
-
-      const clean = { lat: Number(targetLat.toFixed(6)), lng: Number(targetLng.toFixed(6)) };
+    const applyRegionPoint = (lat: number, lng: number, zoom: number) => {
+      const clean = { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
       setDraftCoords(clean);
       setHasMovedPin(false);
       setConfirmedCoords(null);
@@ -324,16 +332,69 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       setSuggestionsOpen(false);
       setSearchHint(null);
       lastSuggestionLabelRef.current = '';
-
       if (mapInstanceRef.current) {
         if (isInitialRegion) {
-          mapInstanceRef.current.setView([clean.lat, clean.lng], targetZoom);
+          mapInstanceRef.current.setView([clean.lat, clean.lng], zoom);
         } else {
-          mapInstanceRef.current.flyTo([clean.lat, clean.lng], targetZoom, { duration: 0.65 });
+          mapInstanceRef.current.flyTo([clean.lat, clean.lng], zoom, { duration: 0.65 });
         }
       }
+    };
+
+    if (hasAreaCoords) {
+      setFallbackNotice(null);
+      applyRegionPoint(selectedArea!.lat!, selectedArea!.lng!, 14);
+      return;
     }
-  }, [governorateId, areaId, selectedArea, selectedGovernorate, createdResult]);
+
+    // Center immediately on governorate coords if available while optionally refining to area
+    if (hasGovCoords) {
+      setFallbackNotice(null);
+      applyRegionPoint(selectedGovernorate!.lat!, selectedGovernorate!.lng!, 12);
+      if (!selectedArea?.name) return;
+    }
+
+    const govName = selectedGovernorate?.name || '';
+    const areaName = selectedArea?.name || '';
+    if (!govName && !areaName) return;
+
+    const controller = new AbortController();
+    regionAbortRef.current = controller;
+    setRegionLocating(true);
+
+    smartCascadeGeocode({
+      area: areaName,
+      governorate: govName,
+      currencySymbol: activeCurrency,
+      regionOnly: true,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!res || controller.signal.aborted) return;
+        applyRegionPoint(res.lat, res.lng, res.zoom);
+        if (!isInitialRegion && res.notice) {
+          setFallbackNotice(res.notice);
+        }
+      })
+      .catch((err) => {
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          // Keep existing map view silently on transient geocoding failures
+        }
+      })
+      .finally(() => {
+        if (regionAbortRef.current === controller) {
+          regionAbortRef.current = null;
+          setRegionLocating(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+      if (regionAbortRef.current === controller) {
+        regionAbortRef.current = null;
+      }
+    };
+  }, [liveMapEnabled, governorateId, areaId, selectedArea, selectedGovernorate, createdResult, activeCurrency]);
 
   // Scoped server-side geocode search restricted to selected governorate & area
   useEffect(() => {
@@ -393,56 +454,84 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     };
   }, [liveMapEnabled, geocodeQuery, governorateId, areaId]);
 
-  const handleRunScopedSearch = async () => {
-    const query = geocodeQuery.trim();
-    if (!governorateId) {
-      onShowToast('يرجى اختيار المحافظة أولاً للبحث داخل نطاقها');
-      return;
-    }
-    if (query.length < 2) {
-      onShowToast('اكتب حرفين على الأقل للبحث عن العنوان');
+  const handleRunScopedSearch = async (overrideQuery?: string) => {
+    const rawQuery = (overrideQuery !== undefined ? overrideQuery : geocodeQuery || address).trim();
+    const govName = selectedGovernorate?.name || '';
+    const areaName = selectedArea?.name || '';
+
+    if (!governorateId && !govName && !areaName && rawQuery.length < 2) {
+      onShowToast('يرجى اختيار المحافظة أو كتابة العنوان أولاً للبحث على الخريطة');
       return;
     }
 
     setSuggestLoading(true);
     setSearchHint(null);
+    setFallbackNotice(null);
+    setSuggestionsOpen(false);
+
     try {
-      const res = await geocodeSearch({
-        governorate_id: governorateId,
-        area_id: areaId || undefined,
-        q: query,
+      const result = await smartCascadeGeocode({
+        address: rawQuery,
+        area: areaName,
+        governorate: govName,
+        currencySymbol: activeCurrency,
+        regionOnly: rawQuery.length < 2,
+        serverSearchFn:
+          governorateId && rawQuery.length >= 2
+            ? async (q, signal) => {
+                const res = await geocodeSearch({
+                  governorate_id: governorateId,
+                  area_id: areaId || undefined,
+                  q,
+                  signal,
+                });
+                const merged: GeocodeSearchResult[] = [...res.results];
+                if (
+                  res.primary &&
+                  !merged.some(
+                    (r) =>
+                      Math.abs(r.lat - res.primary!.lat) < 0.00001 &&
+                      Math.abs(r.lng - res.primary!.lng) < 0.00001
+                  )
+                ) {
+                  merged.unshift(res.primary);
+                }
+                setSuggestions(merged);
+                if (merged.length > 1) {
+                  setSuggestionsOpen(true);
+                }
+                const target = res.primary || merged[0] || null;
+                return {
+                  primary: target ? { lat: target.lat, lng: target.lng, label: target.label } : null,
+                  center: res.center || null,
+                };
+              }
+            : undefined,
       });
-      const merged: GeocodeSearchResult[] = [...res.results];
-      if (
-        res.primary &&
-        !merged.some(
-          (r) =>
-            Math.abs(r.lat - res.primary!.lat) < 0.00001 &&
-            Math.abs(r.lng - res.primary!.lng) < 0.00001
-        )
-      ) {
-        merged.unshift(res.primary);
-      }
-      setSuggestions(merged);
-      const target = res.primary || merged[0] || null;
-      if (target) {
-        lastSuggestionLabelRef.current = target.label;
-        focusMapOnPoint(target.lat, target.lng, 16, true);
-        setSuggestionsOpen(merged.length > 1);
-        if (address.trim() === '') {
-          setAddress(target.label);
+
+      if (result) {
+        if (result.matchLevel === 'exact') {
+          lastSuggestionLabelRef.current = result.label;
+          setFallbackNotice(null);
+          if (address.trim() === '' && rawQuery) {
+            setAddress(rawQuery);
+          }
+          onShowToast('تم تحديد الموقع — اسحب الدبوس للتعديل الدقيق ثم اضغط اعتماد');
+        } else {
+          lastSuggestionLabelRef.current = '';
+          const msg =
+            result.notice || 'تم تقريب الخريطة إلى المنطقة — اسحب الدبوس لتحديد نقطتك بالضبط';
+          setFallbackNotice(msg);
+          onShowToast(msg);
         }
-        onShowToast('تم تحديد الموقع داخل النطاق — يمكنك سحب الدبوس للتعديل الدقيق');
-      } else if (res.center) {
-        focusMapOnPoint(res.center.lat, res.center.lng, 14, false);
-        setSuggestionsOpen(false);
-        setSearchHint('لم يُعثر على عنوان محدد، تم التوسيط على نطاق المنطقة');
+        focusMapOnPoint(result.lat, result.lng, result.zoom, true);
       } else {
-        setSuggestionsOpen(false);
-        setSearchHint('لا توجد نتائج مطابقة داخل المحافظة/المنطقة المحددة');
+        setSearchHint('تعذر العثور على الموقع، يمكنك تحريك الخريطة وسحب الدبوس يدوياً');
       }
     } catch (err) {
-      onShowToast(err instanceof ApiError ? err.message : 'تعذر البحث الجغرافي حالياً');
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        onShowToast(err instanceof ApiError ? err.message : 'تعذر البحث الجغرافي حالياً');
+      }
     } finally {
       setSuggestLoading(false);
     }
@@ -475,6 +564,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setGpsLoading(false);
+        setFallbackNotice(null);
         lastSuggestionLabelRef.current = '';
         focusMapOnPoint(pos.coords.latitude, pos.coords.longitude, 16);
         onShowToast('تم تحديد موقعك الحالي — اضغط "✅ اعتماد هذا الموقع" للتثبيت');
@@ -497,6 +587,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     const extracted = parseCoordinatesFromInput(value);
     if (extracted) {
       setMapsParseHint(null);
+      setFallbackNotice(null);
       lastSuggestionLabelRef.current = '';
       focusMapOnPoint(extracted.lat, extracted.lng, 16);
       onShowToast('تم استخراج الإحداثيات — اضغط "✅ اعتماد هذا الموقع" للتثبيت');
@@ -977,10 +1068,69 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
               <p className="text-[11px] text-tertiary leading-relaxed">{mapsParseHint}</p>
             )}
 
-            {/* Method 3A: Server-Scoped Geocode Search (governorate_id + area_id) */}
-            <div className="relative space-y-1.5">
-              <div className="flex items-center gap-1.5">
-                <div className="relative flex-1 flex items-center bg-surface-container-lowest rounded-lg focus-within:ring-1 focus-within:ring-primary/50">
+            {/* Method 3A: Synchronized Governorate + Area + Street Address Search */}
+            <div className="relative space-y-2 rounded-xl bg-surface-container/70 border border-outline-variant/20 p-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="flex flex-col gap-1 min-w-0">
+                  <label className="text-[11px] font-semibold text-on-surface-variant">
+                    المحافظة
+                  </label>
+                  <div className="relative">
+                    <select
+                      disabled={metaLoading}
+                      value={governorateId}
+                      onChange={(e) => {
+                        const nextGov = e.target.value;
+                        setGovernorateId(nextGov);
+                        const firstArea = areas.find((a) => a.governorateId === nextGov);
+                        setAreaId(firstArea ? firstArea.id : '');
+                      }}
+                      className="w-full h-9 appearance-none bg-surface-container-lowest text-on-surface text-xs rounded-lg px-2.5 pl-8 outline-none focus:ring-1 focus:ring-primary/50 text-right cursor-pointer disabled:opacity-60"
+                    >
+                      {metaLoading ? (
+                        <option value="">جاري التحميل...</option>
+                      ) : governorates.length === 0 ? (
+                        <option value="">لا توجد محافظات</option>
+                      ) : (
+                        governorates.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.name}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                    <ChevronDown className="w-4 h-4 absolute left-2 top-2.5 text-on-surface-variant pointer-events-none" />
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1 min-w-0">
+                  <label className="text-[11px] font-semibold text-on-surface-variant">
+                    المنطقة
+                  </label>
+                  <div className="relative">
+                    <select
+                      disabled={metaLoading || filteredAreas.length === 0}
+                      value={areaId}
+                      onChange={(e) => setAreaId(e.target.value)}
+                      className="w-full h-9 appearance-none bg-surface-container-lowest text-on-surface text-xs rounded-lg px-2.5 pl-8 outline-none focus:ring-1 focus:ring-primary/50 text-right cursor-pointer disabled:opacity-60"
+                    >
+                      {filteredAreas.length === 0 ? (
+                        <option value="">كل المناطق</option>
+                      ) : (
+                        filteredAreas.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                    <ChevronDown className="w-4 h-4 absolute left-2 top-2.5 text-on-surface-variant pointer-events-none" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <div className="relative flex-1 min-w-0 flex items-center bg-surface-container-lowest rounded-lg focus-within:ring-1 focus-within:ring-primary/50">
                   <Search className="w-4 h-4 absolute right-3 text-on-surface-variant pointer-events-none" />
                   <input
                     type="text"
@@ -995,10 +1145,10 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                     onFocus={() => {
                       if (suggestions.length > 0) setSuggestionsOpen(true);
                     }}
-                    placeholder="🔍 ابحث عن شارع أو معلم داخل المنطقة المحددة..."
+                    placeholder="اكتب الشارع أو العنوان التفصيلي للبحث..."
                     className="w-full h-10 bg-transparent pr-9 pl-8 text-xs text-on-surface placeholder:text-outline focus:outline-none text-right"
                   />
-                  {suggestLoading && (
+                  {(suggestLoading || regionLocating) && (
                     <RefreshCw className="w-3.5 h-3.5 absolute left-2.5 text-primary animate-spin" />
                   )}
                 </div>
@@ -1006,23 +1156,33 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                   type="button"
                   onClick={() => void handleRunScopedSearch()}
                   disabled={suggestLoading}
-                  className="h-10 px-3 rounded-lg bg-surface-container-high hover:bg-surface-bright text-primary text-xs font-bold shrink-0 disabled:opacity-60"
+                  className="h-10 px-3.5 rounded-lg bg-primary/15 hover:bg-primary/25 text-primary text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 transition-colors disabled:opacity-60 whitespace-nowrap"
                 >
-                  بحث
+                  <Search className="w-3.5 h-3.5 shrink-0" />
+                  <span>{suggestLoading ? 'جاري البحث...' : 'بحث وتحديد على الخريطة'}</span>
                 </button>
               </div>
 
-              {searchHint && !suggestionsOpen && (
+              {fallbackNotice && (
+                <p className="text-[11px] font-semibold text-tertiary bg-tertiary-container/30 border border-tertiary/25 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                  {fallbackNotice}
+                </p>
+              )}
+
+              {searchHint && !suggestionsOpen && !fallbackNotice && (
                 <p className="text-[11px] text-tertiary">{searchHint}</p>
               )}
 
               {suggestionsOpen && suggestions.length > 0 && (
-                <div className="absolute z-50 inset-x-0 mt-1 rounded-xl bg-surface-container-high border border-outline-variant/40 shadow-2xl max-h-48 overflow-y-auto divide-y divide-outline-variant/15">
+                <div className="absolute z-50 inset-x-2.5 mt-1 rounded-xl bg-surface-container-high border border-outline-variant/40 shadow-2xl max-h-48 overflow-y-auto divide-y divide-outline-variant/15">
                   {suggestions.map((sug, idx) => (
                     <button
                       key={`${sug.lat}-${sug.lng}-${idx}`}
                       type="button"
-                      onClick={() => handleSelectSuggestion(sug)}
+                      onClick={() => {
+                        setFallbackNotice(null);
+                        handleSelectSuggestion(sug);
+                      }}
                       className="w-full px-3 py-2.5 text-right text-xs text-on-surface hover:bg-surface-bright transition-colors flex items-center gap-2"
                     >
                       <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />

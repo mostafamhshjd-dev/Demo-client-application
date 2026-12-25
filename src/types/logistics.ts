@@ -246,7 +246,9 @@ export interface BranchOption {
 
 export interface RegistrationMetaResponse {
   governorates: GovernorateOption[];
+  areas?: AreaOption[];
   branches: BranchOption[];
+  currencySymbol?: string;
   branchMode?: BranchMode;
   isSingleBranch?: boolean;
   liveMapEnabled?: boolean;

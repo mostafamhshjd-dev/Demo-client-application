@@ -1356,19 +1356,62 @@ export async function logoutMerchant(): Promise<void> {
 function parseRegistrationMetaPayload(res: Record<string, unknown>): RegistrationMetaResponse {
   const data = (res.data as Record<string, unknown>) || res;
   const rawGovs = (data.governorates as unknown[]) || (data.cities as unknown[]) || [];
+  const rawAreas = (data.areas as unknown[]) || (data.regions as unknown[]) || [];
   const rawBranches = (data.branches as unknown[]) || (data.hubs as unknown[]) || [];
 
   const governorates: GovernorateOption[] = Array.isArray(rawGovs)
     ? rawGovs
         .map((g) => {
           const obj = (g || {}) as Record<string, unknown>;
+          const coords = parseValidCoords(
+            obj.lat ?? obj.latitude,
+            obj.lng ?? obj.lon ?? obj.longitude
+          );
           return {
             id: str(obj.id || obj.governorate_id),
             name: str(obj.name || obj.name_ar || obj.title),
+            ...coords,
           };
         })
         .filter((g) => g.id && g.name)
     : [];
+
+  const areaMap = new Map<string, AreaOption>();
+  const pushArea = (obj: Record<string, unknown>, fallbackGovId = '') => {
+    const id = str(obj.id || obj.area_id);
+    const name = str(obj.name || obj.name_ar || obj.title);
+    if (!id || !name) return;
+    const govId = str(obj.governorate_id || obj.gov_id || obj.city_id, fallbackGovId);
+    const coords = parseValidCoords(
+      obj.lat ?? obj.latitude,
+      obj.lng ?? obj.lon ?? obj.longitude
+    );
+    const existing = areaMap.get(id);
+    areaMap.set(id, {
+      id,
+      governorateId: govId || existing?.governorateId || '',
+      name,
+      lat: coords.lat ?? existing?.lat,
+      lng: coords.lng ?? existing?.lng,
+    });
+  };
+
+  if (Array.isArray(rawAreas)) {
+    rawAreas.forEach((a) => pushArea((a || {}) as Record<string, unknown>));
+  }
+
+  const rawAreasByGov = data.areas_by_governorate ?? res.areas_by_governorate;
+  if (rawAreasByGov && typeof rawAreasByGov === 'object' && !Array.isArray(rawAreasByGov)) {
+    Object.entries(rawAreasByGov as Record<string, unknown>).forEach(([govKey, list]) => {
+      if (Array.isArray(list)) {
+        list.forEach((a) => pushArea((a || {}) as Record<string, unknown>, govKey));
+      }
+    });
+  } else if (Array.isArray(rawAreasByGov)) {
+    rawAreasByGov.forEach((a) => pushArea((a || {}) as Record<string, unknown>));
+  }
+
+  const areas = Array.from(areaMap.values());
 
   const branches: BranchOption[] = Array.isArray(rawBranches)
     ? rawBranches
@@ -1383,8 +1426,9 @@ function parseRegistrationMetaPayload(res: Record<string, unknown>): Registratio
         .filter((b) => b.id && b.name)
     : [];
 
+  const currencySymbol = extractCurrencySymbol(data, res);
   const modeFlags = extractTenantModeFlags(data, res);
-  return { governorates, branches, ...modeFlags };
+  return { governorates, areas, branches, currencySymbol, ...modeFlags };
 }
 
 export async function fetchRegistrationMeta(

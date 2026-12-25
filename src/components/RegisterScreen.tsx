@@ -20,6 +20,7 @@ import {
   Navigation,
   Phone,
   RefreshCw,
+  Search,
   Store,
   User,
   UserPlus,
@@ -34,12 +35,14 @@ import {
   registerMerchant,
 } from '../services/api';
 import {
+  AreaOption,
   BranchMode,
   BranchOption,
   GovernorateOption,
   RegistrationResult,
   TenantBranding,
 } from '../types/logistics';
+import { smartCascadeGeocode } from '../utils/esriGeocoder';
 import { attachEsriWithOsmFallback } from '../utils/leafletTiles';
 import { createPickerPinIcon } from '../utils/mapMarkers';
 import { SafeImage } from './SafeImage';
@@ -119,7 +122,9 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   const hasBrandName = Boolean(branding?.name?.trim());
   const displayBrandName = branding?.name?.trim() || (activeTenantSlug ? '' : 'بوابة التاجر');
   const [governorates, setGovernorates] = useState<GovernorateOption[]>([]);
+  const [areas, setAreas] = useState<AreaOption[]>([]);
   const [branches, setBranches] = useState<BranchOption[]>([]);
+  const [metaCurrency, setMetaCurrency] = useState<string | undefined>(undefined);
   const [metaMode, setMetaMode] = useState<{
     branchMode?: BranchMode;
     isSingleBranch?: boolean;
@@ -152,6 +157,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   // Optional Fields
   const [email, setEmail] = useState('');
   const [governorateId, setGovernorateId] = useState('');
+  const [areaId, setAreaId] = useState('');
   const [requestedBranchId, setRequestedBranchId] = useState('');
 
   // Required Precise Location (address_lat & address_lng — must not be 0)
@@ -159,11 +165,18 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   const [lngInput, setLngInput] = useState('');
   const [mapsLinkInput, setMapsLinkInput] = useState('');
   const [mapsParseHint, setMapsParseHint] = useState<string | null>(null);
+  const [searchAddressInput, setSearchAddressInput] = useState('');
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [regionLocating, setRegionLocating] = useState(false);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
+  const [searchHint, setSearchHint] = useState<string | null>(null);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [mapCenter, setMapCenter] = useState(DEFAULT_MAP_CENTER);
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
+  const lastRegionKeyRef = useRef<string>('');
+  const regionAbortRef = useRef<AbortController | null>(null);
   const solarTheme = useSolarMapTheme(mapCenter.lat, mapCenter.lng);
 
   // Terms & Submission State
@@ -175,8 +188,10 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   useEffect(() => {
     if (!activeTenantSlug) {
       setGovernorates([]);
+      setAreas([]);
       setBranches([]);
       setGovernorateId('');
+      setAreaId('');
       setRequestedBranchId('');
       setMetaLoading(false);
       return;
@@ -190,7 +205,11 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
       .then((meta) => {
         if (!mounted) return;
         setGovernorates(meta.governorates);
+        setAreas(meta.areas || []);
         setBranches(meta.branches);
+        if (meta.currencySymbol) {
+          setMetaCurrency(meta.currencySymbol);
+        }
         setMetaMode({
           branchMode: meta.branchMode,
           isSingleBranch: meta.isSingleBranch,
@@ -202,8 +221,10 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
           return;
         }
         setGovernorates([]);
+        setAreas([]);
         setBranches([]);
         setGovernorateId('');
+        setAreaId('');
         setRequestedBranchId('');
       })
       .finally(() => {
@@ -232,6 +253,25 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
 
   const passwordStrength = useMemo(() => getPasswordStrength(password), [password]);
 
+  const filteredAreas = useMemo(() => {
+    if (!governorateId) return areas;
+    const hasGovLinks = areas.some((a) => a.governorateId && a.governorateId !== '');
+    if (!hasGovLinks) return areas;
+    return areas.filter((a) => a.governorateId === governorateId);
+  }, [areas, governorateId]);
+
+  const selectedGovernorate = useMemo(
+    () => governorates.find((g) => g.id === governorateId) || null,
+    [governorates, governorateId]
+  );
+
+  const selectedArea = useMemo(
+    () => filteredAreas.find((a) => a.id === areaId) || null,
+    [filteredAreas, areaId]
+  );
+
+  const activeCurrency = metaCurrency || branding?.currencySymbol;
+
   const filteredBranches = useMemo(() => {
     if (!governorateId) return branches;
     const matching = branches.filter(
@@ -240,7 +280,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     return matching.length > 0 ? matching : branches;
   }, [branches, governorateId]);
 
-  const applyCoordinates = (lat: number, lng: number, recenter = true) => {
+  const applyCoordinates = (lat: number, lng: number, recenter = true, zoom?: number) => {
     const cleanLat = Number(lat.toFixed(6));
     const cleanLng = Number(lng.toFixed(6));
     setLatInput(String(cleanLat));
@@ -248,7 +288,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     if (recenter) {
       setMapCenter({ lat: cleanLat, lng: cleanLng });
       if (mapInstanceRef.current) {
-        mapInstanceRef.current.flyTo([cleanLat, cleanLng], Math.max(mapInstanceRef.current.getZoom(), 15), {
+        const targetZoom = zoom ?? Math.max(mapInstanceRef.current.getZoom(), 15);
+        mapInstanceRef.current.flyTo([cleanLat, cleanLng], targetZoom, {
           duration: 0.6,
         });
       }
@@ -282,6 +323,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     map.on('click', (e: L.LeafletMouseEvent) => {
       const { lat, lng } = e.latlng;
       if (lat !== 0 && lng !== 0) {
+        setFallbackNotice(null);
         applyCoordinates(lat, lng, false);
       }
     });
@@ -323,11 +365,129 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
       }).addTo(map);
       marker.on('dragend', () => {
         const pos = marker.getLatLng();
+        setFallbackNotice(null);
         applyCoordinates(pos.lat, pos.lng, false);
       });
       markerRef.current = marker;
     }
   }, [liveMapEnabled, hasValidCoords, parsedLat, parsedLng]);
+
+  // Auto-center map & place draggable pin when Governorate or Area changes
+  useEffect(() => {
+    if (!liveMapEnabled || !governorateId) return;
+    const regionKey = `${governorateId}:${areaId || ''}`;
+    if (lastRegionKeyRef.current === regionKey) return;
+    lastRegionKeyRef.current = regionKey;
+
+    if (regionAbortRef.current) {
+      regionAbortRef.current.abort();
+      regionAbortRef.current = null;
+    }
+
+    setSearchHint(null);
+    setFallbackNotice(null);
+
+    const hasAreaCoords =
+      typeof selectedArea?.lat === 'number' && typeof selectedArea?.lng === 'number';
+    const hasGovCoords =
+      typeof selectedGovernorate?.lat === 'number' && typeof selectedGovernorate?.lng === 'number';
+
+    if (hasAreaCoords) {
+      applyCoordinates(selectedArea!.lat!, selectedArea!.lng!, true, 14);
+      return;
+    }
+
+    if (hasGovCoords) {
+      applyCoordinates(selectedGovernorate!.lat!, selectedGovernorate!.lng!, true, 12);
+      if (!selectedArea?.name) return;
+    }
+
+    const govName = selectedGovernorate?.name || '';
+    const areaName = selectedArea?.name || '';
+    if (!govName && !areaName) return;
+
+    const controller = new AbortController();
+    regionAbortRef.current = controller;
+    setRegionLocating(true);
+
+    smartCascadeGeocode({
+      area: areaName,
+      governorate: govName,
+      currencySymbol: activeCurrency,
+      regionOnly: true,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!res || controller.signal.aborted) return;
+        applyCoordinates(res.lat, res.lng, true, res.zoom);
+        if (res.notice) {
+          setFallbackNotice(res.notice);
+        }
+      })
+      .catch((err) => {
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          // Ignore transient geocoding errors while browsing dropdowns
+        }
+      })
+      .finally(() => {
+        if (regionAbortRef.current === controller) {
+          regionAbortRef.current = null;
+          setRegionLocating(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+      if (regionAbortRef.current === controller) {
+        regionAbortRef.current = null;
+      }
+    };
+  }, [liveMapEnabled, governorateId, areaId, selectedArea, selectedGovernorate, activeCurrency]);
+
+  const handleCascadeMapSearch = async () => {
+    const query = (searchAddressInput || address).trim();
+    const govName = selectedGovernorate?.name || '';
+    const areaName = selectedArea?.name || '';
+
+    if (query.length < 2 && !areaName && !govName) {
+      setSearchHint('اختر المحافظة أو اكتب اسم الشارع أولاً للبحث على الخريطة');
+      return;
+    }
+
+    setSearchLoading(true);
+    setSearchHint(null);
+    setFallbackNotice(null);
+    setErrorMsg(null);
+
+    try {
+      const result = await smartCascadeGeocode({
+        address: query,
+        area: areaName,
+        governorate: govName,
+        currencySymbol: activeCurrency,
+        regionOnly: query.length < 2,
+      });
+
+      if (result) {
+        applyCoordinates(result.lat, result.lng, true, result.zoom);
+        if (result.matchLevel === 'exact') {
+          setFallbackNotice(null);
+          onShowToast('تم تحديد الموقع على الخريطة — اسحب الدبوس لتثبيت النقطة بدقة');
+        } else {
+          const msg =
+            result.notice || 'تم تقريب الخريطة إلى المنطقة — اسحب الدبوس لتحديد نقطتك بالضبط';
+          setFallbackNotice(msg);
+          onShowToast(msg);
+        }
+      } else {
+        setSearchHint('لم نتمكن من العثور على العنوان — حرّك الخريطة وانقر لتثبيت الدبوس يدوياً');
+      }
+    } catch {
+      setSearchHint('تعذر البحث الجغرافي حالياً — يمكنك استخدام GPS أو النقر على الخريطة');
+    } finally {
+      setSearchLoading(false);
+    }
+  };
 
   const handleGetGps = () => {
     setErrorMsg(null);
@@ -340,7 +500,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setGpsLoading(false);
-        applyCoordinates(pos.coords.latitude, pos.coords.longitude, true);
+        setFallbackNotice(null);
+        applyCoordinates(pos.coords.latitude, pos.coords.longitude, true, 16);
         onShowToast('تم تحديد موقعك الجغرافي الحالي بنجاح');
       },
       (geoErr) => {
@@ -359,7 +520,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     setMapsLinkInput(value);
     const extracted = parseCoordinatesFromInput(value);
     if (extracted) {
-      applyCoordinates(extracted.lat, extracted.lng, true);
+      setFallbackNotice(null);
+      applyCoordinates(extracted.lat, extracted.lng, true, 16);
       onShowToast('تم استخراج الإحداثيات من الرابط بنجاح');
       return;
     }
@@ -776,7 +938,10 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                       disabled={metaLoading}
                       value={governorateId}
                       onChange={(e) => {
-                        setGovernorateId(e.target.value);
+                        const nextGov = e.target.value;
+                        setGovernorateId(nextGov);
+                        const firstArea = areas.find((a) => a.governorateId === nextGov);
+                        setAreaId(firstArea ? firstArea.id : '');
                         setRequestedBranchId('');
                       }}
                       className="w-full appearance-none bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-3 pl-9 outline-none focus:ring-2 focus:ring-primary/40 text-right cursor-pointer disabled:opacity-60"
@@ -911,8 +1076,109 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
               )}
             </div>
 
-            {/* Method 3: Interactive Esri/OSM Leaflet Map Picker */}
-            <div className="space-y-2">
+            {/* Method 3: Smart Governorate + Area + Address Search & Interactive Map Picker */}
+            <div className="space-y-2.5">
+              <div className="rounded-xl bg-surface-container-low border border-outline-variant/20 p-2.5 space-y-2">
+                {(metaLoading || governorates.length > 0 || filteredAreas.length > 0) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <label className="text-[11px] font-semibold text-on-surface-variant">
+                        المحافظة
+                      </label>
+                      <div className="relative">
+                        <select
+                          disabled={metaLoading}
+                          value={governorateId}
+                          onChange={(e) => {
+                            const nextGov = e.target.value;
+                            setGovernorateId(nextGov);
+                            const firstArea = areas.find((a) => a.governorateId === nextGov);
+                            setAreaId(firstArea ? firstArea.id : '');
+                            setRequestedBranchId('');
+                          }}
+                          className="w-full h-9 appearance-none bg-surface-container-lowest text-on-surface text-xs rounded-lg px-2.5 pl-8 outline-none focus:ring-1 focus:ring-primary/50 text-right cursor-pointer disabled:opacity-60"
+                        >
+                          <option value="">
+                            {metaLoading ? 'جاري التحميل...' : 'اختر المحافظة'}
+                          </option>
+                          {governorates.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.name}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown className="w-4 h-4 absolute left-2 top-2.5 text-on-surface-variant pointer-events-none" />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <label className="text-[11px] font-semibold text-on-surface-variant">
+                        المنطقة
+                      </label>
+                      <div className="relative">
+                        <select
+                          disabled={metaLoading || filteredAreas.length === 0}
+                          value={areaId}
+                          onChange={(e) => setAreaId(e.target.value)}
+                          className="w-full h-9 appearance-none bg-surface-container-lowest text-on-surface text-xs rounded-lg px-2.5 pl-8 outline-none focus:ring-1 focus:ring-primary/50 text-right cursor-pointer disabled:opacity-60"
+                        >
+                          <option value="">
+                            {filteredAreas.length === 0 ? 'لا توجد مناطق مسجلة' : 'اختر المنطقة'}
+                          </option>
+                          {filteredAreas.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown className="w-4 h-4 absolute left-2 top-2.5 text-on-surface-variant pointer-events-none" />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <div className="relative flex-1 min-w-0 flex items-center bg-surface-container-lowest rounded-lg focus-within:ring-1 focus-within:ring-primary/50">
+                    <Search className="w-4 h-4 absolute right-3 text-on-surface-variant pointer-events-none" />
+                    <input
+                      type="text"
+                      value={searchAddressInput}
+                      onChange={(e) => setSearchAddressInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleCascadeMapSearch();
+                        }
+                      }}
+                      placeholder="اكتب الشارع أو العنوان التفصيلي للبحث..."
+                      className="w-full h-10 bg-transparent pr-9 pl-8 text-xs text-on-surface placeholder:text-outline focus:outline-none text-right"
+                    />
+                    {(searchLoading || regionLocating) && (
+                      <RefreshCw className="w-3.5 h-3.5 absolute left-2.5 text-primary animate-spin" />
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCascadeMapSearch()}
+                    disabled={searchLoading}
+                    className="h-10 px-3.5 rounded-lg bg-primary/15 hover:bg-primary/25 text-primary text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 transition-colors disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Search className="w-3.5 h-3.5 shrink-0" />
+                    <span>{searchLoading ? 'جاري البحث...' : 'بحث وتحديد على الخريطة'}</span>
+                  </button>
+                </div>
+
+                {fallbackNotice && (
+                  <p className="text-[11px] font-semibold text-tertiary bg-tertiary-container/30 border border-tertiary/25 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                    {fallbackNotice}
+                  </p>
+                )}
+
+                {searchHint && !fallbackNotice && (
+                  <p className="text-[11px] text-tertiary leading-relaxed">{searchHint}</p>
+                )}
+              </div>
+
               <div className="flex items-center justify-between text-xs text-on-surface-variant">
                 <span>أو انقر على الخريطة واسحب الدبوس لتحديد الموقع الدقيق:</span>
               </div>
