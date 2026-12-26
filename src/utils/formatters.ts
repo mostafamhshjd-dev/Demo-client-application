@@ -1,4 +1,4 @@
-import { getStoredTenantSlug } from '../services/api';
+import { API_ORIGIN, getStoredTenantSlug } from '../services/api';
 import { TenantBranding } from '../types/logistics';
 
 /**
@@ -88,7 +88,29 @@ export function mergeFullAddress(streetAddress: string, addressDetail: string): 
 }
 
 /**
- * Builds dynamic app & tracking links based on the current runtime origin and tenant `?c=CODE`.
+ * Resolves the tracking origin from VITE_API_BASE_URL (via API_ORIGIN),
+ * falling back to window.location.origin when unset or relative.
+ */
+function resolveTrackOrigin(): string {
+  const rawEnv = (import.meta.env.VITE_API_BASE_URL || '').trim();
+  if (rawEnv && /^https?:\/\//i.test(rawEnv)) {
+    try {
+      return new URL(rawEnv).origin;
+    } catch {
+      // fall through
+    }
+  }
+  if (API_ORIGIN) {
+    return API_ORIGIN.replace(/\/+$/, '');
+  }
+  if (typeof window !== 'undefined') {
+    return window.location.origin.replace(/\/+$/, '');
+  }
+  return '';
+}
+
+/**
+ * Builds direct tracking URL (`${origin}/track.php?c=...&t=...`) and dynamic app URL (`?c=CODE`).
  * Never hardcodes an external domain.
  */
 export function buildTenantLinks(
@@ -96,13 +118,25 @@ export function buildTenantLinks(
   trackingNumber?: string
 ): { appUrl: string; trackUrl: string } {
   const cleanSlug = (tenantSlug || getStoredTenantSlug() || '').trim();
+  const cleanTrack = (trackingNumber || '').trim();
+  const trackOrigin = resolveTrackOrigin();
+
+  let trackUrl = '';
+  if (cleanSlug && cleanTrack) {
+    trackUrl = `${trackOrigin}/track.php?c=${encodeURIComponent(cleanSlug)}&t=${encodeURIComponent(cleanTrack)}`;
+  } else if (cleanTrack) {
+    trackUrl = `${trackOrigin}/track.php?t=${encodeURIComponent(cleanTrack)}`;
+  } else if (cleanSlug) {
+    trackUrl = `${trackOrigin}/track.php?c=${encodeURIComponent(cleanSlug)}`;
+  } else {
+    trackUrl = `${trackOrigin}/track.php`;
+  }
+
   if (typeof window === 'undefined') {
     const query = cleanSlug ? `?c=${encodeURIComponent(cleanSlug)}` : '';
     return {
       appUrl: `/${query}`,
-      trackUrl: trackingNumber
-        ? `/${query}${query ? '&' : '?'}track=${encodeURIComponent(trackingNumber)}`
-        : `/${query}`,
+      trackUrl,
     };
   }
 
@@ -129,15 +163,6 @@ export function buildTenantLinks(
   }
   const appUrl = appUrlObj.toString();
 
-  const trackUrlObj = new URL(appBasePath, origin);
-  if (cleanSlug) {
-    trackUrlObj.searchParams.set('c', cleanSlug);
-  }
-  if (trackingNumber && trackingNumber.trim()) {
-    trackUrlObj.searchParams.set('track', trackingNumber.trim());
-  }
-  const trackUrl = trackUrlObj.toString();
-
   return { appUrl, trackUrl };
 }
 
@@ -160,7 +185,7 @@ export function buildCustomerWhatsAppMessage(params: CustomerWhatsAppParams): st
     params.companyName?.trim() ||
     'شركة الشحن';
   const resolvedSlug = params.tenantSlug || params.branding?.slug || getStoredTenantSlug();
-  const { appUrl, trackUrl } = buildTenantLinks(resolvedSlug, params.trackingNumber);
+  const { trackUrl } = buildTenantLinks(resolvedSlug, params.trackingNumber);
   const currency = params.currencySymbol || params.branding?.currencySymbol || 'ج.م';
 
   const isPrepaid =
@@ -171,22 +196,17 @@ export function buildCustomerWhatsAppMessage(params: CustomerWhatsAppParams): st
     : `${formatCleanNumber(params.codAmount ?? 0)} ${currency}`;
 
   const lines: string[] = [
-    `مرحباً${params.customerName?.trim() ? ` ${params.customerName.trim()}` : ''} 👋`,
-    `تم تسجيل طلبك عبر *${brandName}*`,
-    `رقم التتبع: ${params.trackingNumber}`,
+    `مرحباً${params.customerName?.trim() ? ` ${params.customerName.trim()}` : ''}،`,
+    `تم تسجيل شحنتك مع *${brandName}*`,
+    `رقم البوليصة: ${params.trackingNumber}`,
   ];
 
   if (params.contentDescription?.trim()) {
     lines.push(`محتوى الطلب: ${params.contentDescription.trim()}`);
   }
 
-  lines.push(`المبلغ المطلوب عند الاستلام: ${amountLine}`);
-  lines.push('');
-  lines.push(`تتبع شحنتك مباشرة:`);
-  lines.push(trackUrl);
-  lines.push('');
-  lines.push(`لفتح أو تثبيت تطبيق ${brandName}:`);
-  lines.push(appUrl);
+  lines.push(`المبلغ المطلوب تحصيله: ${amountLine}`);
+  lines.push(`رابط التتبع المباشر: ${trackUrl}`);
 
   return lines.join('\n');
 }
