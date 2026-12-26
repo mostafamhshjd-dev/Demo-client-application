@@ -1,0 +1,1371 @@
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  ClipboardPaste,
+  Edit3,
+  Link2,
+  MapPin,
+  Mic,
+  MicOff,
+  Package,
+  Phone,
+  PhoneCall,
+  Plus,
+  RefreshCw,
+  Route,
+  Send,
+  Smartphone,
+  Sparkles,
+  Trash2,
+  Truck,
+  UserCheck,
+  Wallet,
+  X,
+  Zap,
+} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useVoiceDictation } from '../hooks/useVoiceDictation';
+import {
+  ApiError,
+  fetchBatchStatus,
+  fetchMeta,
+  getStoredCurrencySymbol,
+  getStoredTenantSlug,
+  lookupRecipientByPhone,
+  submitQuickOrderBatch,
+} from '../services/api';
+import {
+  AreaOption,
+  BatchSummaryInfo,
+  DispatchBatchItem,
+  GovernorateOption,
+  QuickOrderDraft,
+} from '../types/logistics';
+import { parseCoordinatesFromInput } from '../utils/esriGeocoder';
+import { normalizeDigits, parseWhatsAppOrderText } from '../utils/whatsappParser';
+
+interface QuickOrderScreenProps {
+  currencySymbol?: string;
+  onOpenFullForm: () => void;
+  onOrdersSubmitted?: () => void;
+  onShowToast: (msg: string) => void;
+}
+
+const QUICK_COD_PRESETS = [100, 150, 200, 300];
+const POLL_INTERVAL_MS = 9000;
+
+interface StoredActiveDispatch {
+  batchIds: string[];
+  batchesSummary: BatchSummaryInfo | null;
+  batches: DispatchBatchItem[];
+  trackingNumbers: string[];
+  submittedAt: number;
+}
+
+function getDispatchStorageKey(): string {
+  const slug = getStoredTenantSlug().trim().toLowerCase() || 'default';
+  return `webstack_quick_dispatch_${slug}`;
+}
+
+function loadStoredDispatch(): StoredActiveDispatch | null {
+  try {
+    const raw = localStorage.getItem(getDispatchStorageKey());
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredActiveDispatch;
+    if (!parsed || !Array.isArray(parsed.batchIds)) return null;
+    // Expire stale local references older than 24h
+    if (Date.now() - (parsed.submittedAt || 0) > 24 * 60 * 60 * 1000) {
+      localStorage.removeItem(getDispatchStorageKey());
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredDispatch(data: StoredActiveDispatch | null): void {
+  try {
+    if (!data) {
+      localStorage.removeItem(getDispatchStorageKey());
+      return;
+    }
+    localStorage.setItem(getDispatchStorageKey(), JSON.stringify(data));
+  } catch {
+    // ignore storage quota issues
+  }
+}
+
+function formatArabicOrdersCount(count: number): string {
+  if (count === 1) return 'طلب واحد';
+  if (count === 2) return 'طلبين';
+  if (count >= 3 && count <= 10) return `${count} طلبات`;
+  return `${count} طلب`;
+}
+
+function formatArabicRoutesCount(count: number): string {
+  if (count === 1) return 'خط سير ذكي واحد';
+  if (count === 2) return '2 خط سير ذكي';
+  if (count >= 3 && count <= 10) return `${count} خطوط سير ذكية`;
+  return `${count} خط سير ذكي`;
+}
+
+function buildSummaryText(summary: BatchSummaryInfo | null, fallbackBatches: DispatchBatchItem[]): string {
+  if (summary?.message) return summary.message;
+  const batchesCount = summary?.batchesCount ?? fallbackBatches.length;
+  const ordersCount =
+    summary?.ordersCount ??
+    fallbackBatches.reduce((acc, b) => acc + (b.ordersCount || 0), 0);
+  const maxKm = summary?.maxDistanceKm;
+
+  if (ordersCount > 0 && batchesCount > 0) {
+    const base = `تم توزيع ${formatArabicOrdersCount(ordersCount)} على ${formatArabicRoutesCount(batchesCount)}`;
+    return maxKm && maxKm > 0 ? `${base} — بحد أقصى ${maxKm} كم بين كل طلب والتاني` : base;
+  }
+  if (batchesCount > 0) {
+    return `تم إنشاء ${formatArabicRoutesCount(batchesCount)} وجارٍ بدء التوزيع`;
+  }
+  return 'تم استلام الطلبات وجارٍ تحديد أقرب مندوب تلقائياً';
+}
+
+function matchByName<T extends { id: string; name: string }>(
+  list: T[],
+  targetName?: string
+): T | undefined {
+  if (!targetName) return undefined;
+  const clean = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[أإآ]/g, 'ا')
+      .replace(/ة/g, 'ه')
+      .replace(/ى/g, 'ي')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const needle = clean(targetName);
+  if (!needle) return undefined;
+  return (
+    list.find((item) => clean(item.name) === needle) ||
+    list.find((item) => clean(item.name).includes(needle) || needle.includes(clean(item.name)))
+  );
+}
+
+export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
+  currencySymbol,
+  onOpenFullForm,
+  onOrdersSubmitted,
+  onShowToast,
+}) => {
+  const [governorates, setGovernorates] = useState<GovernorateOption[]>([]);
+  const [areas, setAreas] = useState<AreaOption[]>([]);
+  const [metaCurrency, setMetaCurrency] = useState<string | undefined>(undefined);
+  const [metaLoading, setMetaLoading] = useState(true);
+  const [metaError, setMetaError] = useState<string | null>(null);
+
+  // Current Draft Order Fields
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerName, setCustomerName] = useState('');
+  const [governorateId, setGovernorateId] = useState('');
+  const [areaId, setAreaId] = useState('');
+  const [address, setAddress] = useState('');
+  const [mapsUrl, setMapsUrl] = useState('');
+  const [showMapsInput, setShowMapsInput] = useState(false);
+  const [parsedCoords, setParsedCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [contentDescription, setContentDescription] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'prepaid'>('cod');
+  const [codAmountInput, setCodAmountInput] = useState('');
+  const [notes, setNotes] = useState('');
+
+  // Auto Lookup State
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupMatchedInfo, setLookupMatchedInfo] = useState<string | null>(null);
+  const lastLookedUpPhoneRef = useRef<string>('');
+  const lookupSkipRef = useRef(false);
+  const phoneInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Smart WhatsApp Paste State
+  const [pasteBoxOpen, setPasteBoxOpen] = useState(false);
+  const [pasteRawText, setPasteRawText] = useState('');
+  const [pasteSummary, setPasteSummary] = useState<string | null>(null);
+
+  // Batch Queue State
+  const [queuedOrders, setQueuedOrders] = useState<QuickOrderDraft[]>([]);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Live Dispatch Tracking State
+  const [activeDispatch, setActiveDispatch] = useState<StoredActiveDispatch | null>(() =>
+    loadStoredDispatch()
+  );
+  const [statusLoading, setStatusLoading] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [lastUpdatedLabel, setLastUpdatedLabel] = useState<string | null>(null);
+
+  const activeCurrency = metaCurrency || currencySymbol || getStoredCurrencySymbol();
+  const voice = useVoiceDictation((msg) => onShowToast(msg));
+
+  const loadMeta = useCallback(async () => {
+    setMetaLoading(true);
+    setMetaError(null);
+    try {
+      const meta = await fetchMeta();
+      setGovernorates(meta.governorates);
+      setAreas(meta.areas);
+      if (meta.currencySymbol) setMetaCurrency(meta.currencySymbol);
+      if (meta.governorates.length > 0) {
+        setGovernorateId((prev) => {
+          if (prev) return prev;
+          const firstGov = meta.governorates[0].id;
+          const firstArea = meta.areas.find((a) => a.governorateId === firstGov);
+          if (firstArea) {
+            setAreaId((prevArea) => prevArea || firstArea.id);
+          }
+          return firstGov;
+        });
+      }
+    } catch (err) {
+      setMetaError(err instanceof ApiError ? err.message : 'تعذر تحميل المحافظات والمناطق');
+    } finally {
+      setMetaLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMeta();
+  }, [loadMeta]);
+
+  const filteredAreas = useMemo(() => {
+    if (!governorateId) return areas;
+    const hasLinks = areas.some((a) => a.governorateId && a.governorateId !== '');
+    if (!hasLinks) return areas;
+    return areas.filter((a) => a.governorateId === governorateId);
+  }, [areas, governorateId]);
+
+  const govNameMap = useMemo(
+    () => new Map(governorates.map((g) => [g.id, g.name])),
+    [governorates]
+  );
+  const areaNameMap = useMemo(() => new Map(areas.map((a) => [a.id, a.name])), [areas]);
+
+  // Automatic Recipient Lookup on Phone Input
+  useEffect(() => {
+    if (lookupSkipRef.current) {
+      lookupSkipRef.current = false;
+      return;
+    }
+
+    const cleaned = normalizeDigits(customerPhone).replace(/[^\d+]/g, '').trim();
+    if (cleaned.length < 9) {
+      setLookupMatchedInfo(null);
+      if (cleaned.length < 6) {
+        lastLookedUpPhoneRef.current = '';
+      }
+      return;
+    }
+    if (cleaned === lastLookedUpPhoneRef.current) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLookupLoading(true);
+      try {
+        const res = await lookupRecipientByPhone(cleaned, controller.signal);
+        if (controller.signal.aborted) return;
+        lastLookedUpPhoneRef.current = cleaned;
+
+        if (!res || !res.found) {
+          setLookupMatchedInfo(null);
+          return;
+        }
+
+        if (res.name) setCustomerName(res.name);
+        if (res.address) setAddress(res.address);
+        if (res.mapsUrl) {
+          setMapsUrl(res.mapsUrl);
+          setShowMapsInput(true);
+        }
+        if (typeof res.lat === 'number' && typeof res.lng === 'number') {
+          setParsedCoords({ lat: res.lat, lng: res.lng });
+        }
+        if (res.contentDescription) {
+          setContentDescription((prev) => (prev.trim() ? prev : res.contentDescription!));
+        }
+        if (res.notes) {
+          setNotes((prev) => (prev.trim() ? prev : res.notes!));
+        }
+
+        let resolvedGovId = res.governorateId;
+        if (!resolvedGovId && res.governorateName) {
+          resolvedGovId = matchByName(governorates, res.governorateName)?.id;
+        }
+        if (resolvedGovId && governorates.some((g) => g.id === resolvedGovId)) {
+          setGovernorateId(resolvedGovId);
+        }
+
+        let resolvedAreaId = res.areaId;
+        if (!resolvedAreaId && res.areaName) {
+          const areaPool = resolvedGovId
+            ? areas.filter((a) => !a.governorateId || a.governorateId === resolvedGovId)
+            : areas;
+          resolvedAreaId = matchByName(areaPool, res.areaName)?.id;
+        }
+        if (resolvedAreaId && areas.some((a) => a.id === resolvedAreaId)) {
+          setAreaId(resolvedAreaId);
+        }
+
+        const label =
+          res.ordersCount && res.ordersCount > 1
+            ? `عميل سابق (${res.ordersCount} طلبات) — تم ملء البيانات تلقائياً`
+            : 'عميل سابق — تم ملء البيانات تلقائياً';
+        setLookupMatchedInfo(label);
+        onShowToast('تم العثور على بيانات العميل وملء النموذج تلقائياً');
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          setLookupMatchedInfo(null);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLookupLoading(false);
+        }
+      }
+    }, 450);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [customerPhone, governorates, areas, onShowToast]);
+
+  // Smart WhatsApp Paste Application (pure JS/Regex, ZERO external API)
+  const applyParsedWhatsAppText = (rawText: string) => {
+    const clean = rawText.trim();
+    if (!clean) {
+      onShowToast('الصق رسالة العميل أولاً لاستخراج البيانات');
+      return;
+    }
+
+    const parsed = parseWhatsAppOrderText(clean, governorates, areas);
+    if (parsed.extractedFields.length === 0) {
+      setPasteSummary('لم يتم التعرف على حقول واضحة — يمكنك تعديل البيانات يدوياً');
+      return;
+    }
+
+    if (parsed.phone) {
+      lookupSkipRef.current = true;
+      lastLookedUpPhoneRef.current = parsed.phone;
+      setCustomerPhone(parsed.phone);
+      setLookupMatchedInfo(null);
+    }
+    if (parsed.name) setCustomerName(parsed.name);
+    if (parsed.governorateId) {
+      setGovernorateId(parsed.governorateId);
+      if (parsed.areaId) {
+        setAreaId(parsed.areaId);
+      } else {
+        const firstArea = areas.find((a) => a.governorateId === parsed.governorateId);
+        if (firstArea) setAreaId(firstArea.id);
+      }
+    } else if (parsed.areaId) {
+      setAreaId(parsed.areaId);
+    }
+    if (parsed.address) setAddress(parsed.address);
+    if (parsed.contentDescription) setContentDescription(parsed.contentDescription);
+    if (parsed.paymentMethod === 'prepaid') {
+      setPaymentMethod('prepaid');
+      setCodAmountInput('0');
+    } else if (parsed.codAmount !== undefined) {
+      setPaymentMethod('cod');
+      setCodAmountInput(String(parsed.codAmount));
+    }
+    if (parsed.notes) setNotes(parsed.notes);
+    if (parsed.mapsUrl) {
+      setMapsUrl(parsed.mapsUrl);
+      setShowMapsInput(true);
+    }
+    if (typeof parsed.lat === 'number' && typeof parsed.lng === 'number') {
+      setParsedCoords({ lat: parsed.lat, lng: parsed.lng });
+    }
+
+    setPasteSummary(`تم استخراج: ${parsed.extractedFields.join(' · ')}`);
+    setPasteRawText('');
+    setPasteBoxOpen(false);
+    setFormError(null);
+    onShowToast(`تم استخراج البيانات: ${parsed.extractedFields.join('، ')}`);
+  };
+
+  const handleSmartPasteClick = async () => {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+        const text = await navigator.clipboard.readText();
+        if (text && text.trim().length > 3) {
+          applyParsedWhatsAppText(text);
+          return;
+        }
+      }
+    } catch {
+      // Clipboard API blocked inside iframe or permission denied — open manual paste box seamlessly
+    }
+    setPasteBoxOpen((prev) => !prev);
+  };
+
+  const handleMapsUrlChange = (value: string) => {
+    setMapsUrl(value);
+    const coords = parseCoordinatesFromInput(value);
+    setParsedCoords(coords);
+  };
+
+  const resetDraftForm = (keepRegion = true) => {
+    setCustomerPhone('');
+    setCustomerName('');
+    setAddress('');
+    setMapsUrl('');
+    setShowMapsInput(false);
+    setParsedCoords(null);
+    setContentDescription('');
+    setPaymentMethod('cod');
+    setCodAmountInput('');
+    setNotes('');
+    setLookupMatchedInfo(null);
+    setPasteSummary(null);
+    setFormError(null);
+    lastLookedUpPhoneRef.current = '';
+    if (!keepRegion && governorates.length > 0) {
+      const firstGov = governorates[0].id;
+      setGovernorateId(firstGov);
+      const firstArea = areas.find((a) => a.governorateId === firstGov);
+      setAreaId(firstArea ? firstArea.id : '');
+    }
+    window.setTimeout(() => phoneInputRef.current?.focus(), 60);
+  };
+
+  const hasAnyDraftInput =
+    customerPhone.trim().length > 0 ||
+    customerName.trim().length > 0 ||
+    address.trim().length > 0 ||
+    contentDescription.trim().length > 0;
+
+  const buildValidatedDraft = (): QuickOrderDraft | null => {
+    const cleanPhone = normalizeDigits(customerPhone).replace(/[^\d+]/g, '').trim();
+    const cleanName = customerName.trim();
+    const cleanAddress = address.trim();
+
+    if (cleanPhone.length < 8) {
+      setFormError('أدخل رقم موبايل العميل بشكل صحيح');
+      phoneInputRef.current?.focus();
+      return null;
+    }
+    if (!cleanName) {
+      setFormError('أدخل اسم المستلم');
+      return null;
+    }
+    if (!governorateId && governorates.length > 0) {
+      setFormError('اختر المحافظة');
+      return null;
+    }
+    if (!cleanAddress) {
+      setFormError('اكتب العنوان التفصيلي (السيرفر سيحدد اللوكيشن أوتوماتيك)');
+      return null;
+    }
+
+    const numericCod =
+      paymentMethod === 'prepaid'
+        ? 0
+        : Math.max(0, parseFloat(normalizeDigits(codAmountInput || '0')) || 0);
+
+    setFormError(null);
+    return {
+      localId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      customerPhone: cleanPhone,
+      customerName: cleanName,
+      governorateId,
+      areaId,
+      address: cleanAddress,
+      mapsUrl: mapsUrl.trim() || undefined,
+      lat: parsedCoords?.lat,
+      lng: parsedCoords?.lng,
+      contentDescription: contentDescription.trim(),
+      paymentMethod,
+      codAmount: numericCod,
+      notes: notes.trim(),
+    };
+  };
+
+  const handleAddAnotherOrder = () => {
+    const draft = buildValidatedDraft();
+    if (!draft) return;
+    setQueuedOrders((prev) => [...prev, draft]);
+    resetDraftForm(true);
+    onShowToast(`تمت إضافة الطلب للدفعة (${queuedOrders.length + 1} طلبات)`);
+  };
+
+  const handleEditQueuedOrder = (order: QuickOrderDraft) => {
+    lookupSkipRef.current = true;
+    lastLookedUpPhoneRef.current = order.customerPhone;
+    setCustomerPhone(order.customerPhone);
+    setCustomerName(order.customerName);
+    setGovernorateId(order.governorateId);
+    setAreaId(order.areaId);
+    setAddress(order.address);
+    setMapsUrl(order.mapsUrl || '');
+    setShowMapsInput(Boolean(order.mapsUrl));
+    setParsedCoords(
+      typeof order.lat === 'number' && typeof order.lng === 'number'
+        ? { lat: order.lat, lng: order.lng }
+        : null
+    );
+    setContentDescription(order.contentDescription);
+    setPaymentMethod(order.paymentMethod);
+    setCodAmountInput(order.paymentMethod === 'prepaid' ? '0' : String(order.codAmount || ''));
+    setNotes(order.notes);
+    setQueuedOrders((prev) => prev.filter((item) => item.localId !== order.localId));
+    setFormError(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleRemoveQueuedOrder = (localId: string) => {
+    setQueuedOrders((prev) => prev.filter((item) => item.localId !== localId));
+  };
+
+  const totalQueuedCod = useMemo(
+    () =>
+      queuedOrders.reduce(
+        (sum, order) => sum + (order.paymentMethod === 'prepaid' ? 0 : order.codAmount),
+        0
+      ),
+    [queuedOrders]
+  );
+
+  // Refresh Batch Dispatch Status from server
+  const refreshBatchStatus = useCallback(
+    async (batchIdsOverride?: string[], signal?: AbortSignal) => {
+      const ids = batchIdsOverride ?? activeDispatch?.batchIds ?? [];
+      setStatusLoading(true);
+      setStatusError(null);
+      try {
+        const statusRes = await fetchBatchStatus(ids, signal);
+        if (signal?.aborted) return;
+
+        setActiveDispatch((prev) => {
+          const nextBatchIds =
+            statusRes.batches.length > 0
+              ? Array.from(new Set([...ids, ...statusRes.batches.map((b) => b.id)]))
+              : ids;
+          const next: StoredActiveDispatch = {
+            batchIds: nextBatchIds,
+            batchesSummary: statusRes.batchesSummary ?? prev?.batchesSummary ?? null,
+            batches: statusRes.batches.length > 0 ? statusRes.batches : prev?.batches || [],
+            trackingNumbers: prev?.trackingNumbers || [],
+            submittedAt: prev?.submittedAt || Date.now(),
+          };
+          saveStoredDispatch(next);
+          return next;
+        });
+
+        setLastUpdatedLabel(
+          new Date().toLocaleTimeString('ar-EG', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })
+        );
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          setStatusError(
+            err instanceof ApiError ? err.message : 'تعذر تحديث حالة التوزيع حالياً'
+          );
+        }
+      } finally {
+        if (!signal?.aborted) {
+          setStatusLoading(false);
+        }
+      }
+    },
+    [activeDispatch?.batchIds]
+  );
+
+  const hasOfferingBatch = Boolean(
+    activeDispatch?.batches?.some((b) => b.status === 'offering')
+  );
+
+  // Initial sync once when mounting with a stored active dispatch
+  const initialSyncDoneRef = useRef(false);
+  useEffect(() => {
+    if (initialSyncDoneRef.current) return;
+    if (activeDispatch && activeDispatch.batchIds.length > 0) {
+      initialSyncDoneRef.current = true;
+      void refreshBatchStatus(activeDispatch.batchIds);
+    }
+  }, [activeDispatch, refreshBatchStatus]);
+
+  // Poll every 9 seconds STRICTLY while at least one batch has status === 'offering'
+  useEffect(() => {
+    if (!hasOfferingBatch || !activeDispatch) return;
+
+    const controller = new AbortController();
+    const timer = window.setInterval(() => {
+      void refreshBatchStatus(activeDispatch.batchIds, controller.signal);
+    }, POLL_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(timer);
+      controller.abort();
+    };
+  }, [hasOfferingBatch, activeDispatch?.batchIds.join(','), refreshBatchStatus]);
+
+  const handleSubmitBatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+
+    let ordersToSend = [...queuedOrders];
+    if (hasAnyDraftInput || ordersToSend.length === 0) {
+      const draft = buildValidatedDraft();
+      if (!draft) return;
+      ordersToSend = [...ordersToSend, draft];
+    }
+
+    setSubmitting(true);
+    setFormError(null);
+    setStatusError(null);
+
+    try {
+      const res = await submitQuickOrderBatch(ordersToSend);
+      const nextDispatch: StoredActiveDispatch = {
+        batchIds: res.batchIds,
+        batchesSummary:
+          res.batchesSummary || {
+            ordersCount: res.ordersCount,
+            batchesCount: res.batches.length || 1,
+          },
+        batches:
+          res.batches.length > 0
+            ? res.batches
+            : [
+                {
+                  id: res.batchIds[0] || `batch-${Date.now()}`,
+                  status: 'offering',
+                  ordersCount: res.ordersCount,
+                  trackingNumbers: res.trackingNumbers,
+                },
+              ],
+        trackingNumbers: res.trackingNumbers,
+        submittedAt: Date.now(),
+      };
+
+      setActiveDispatch(nextDispatch);
+      saveStoredDispatch(nextDispatch);
+      setQueuedOrders([]);
+      resetDraftForm(true);
+      onOrdersSubmitted?.();
+      onShowToast(res.message);
+
+      if (res.batchIds.length > 0) {
+        void refreshBatchStatus(res.batchIds);
+      }
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : 'تعذر إرسال الطلبات حالياً';
+      setFormError(msg);
+      onShowToast(msg);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDismissDispatch = () => {
+    setActiveDispatch(null);
+    saveStoredDispatch(null);
+    setLastUpdatedLabel(null);
+    setStatusError(null);
+  };
+
+  const totalPendingOrdersCount =
+    queuedOrders.length + (hasAnyDraftInput ? 1 : queuedOrders.length === 0 ? 1 : 0);
+
+  return (
+    <div className="flex flex-col w-full space-y-4 text-right max-w-4xl mx-auto">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-secondary/15 text-secondary flex items-center justify-center shrink-0">
+            <Zap className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-lg lg:text-xl font-bold text-on-surface truncate">
+              طلب سريع — أسهل من الورقة والقلم
+            </h1>
+            <p className="text-xs text-on-surface-variant">
+              بدون إجبار على اللوكيشن — السيرفر يحدد الإحداثيات ويوزع أقرب مندوب فوراً
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenFullForm}
+          className="px-3 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0"
+        >
+          <MapPin className="w-3.5 h-3.5 text-primary" />
+          <span>النموذج الكامل بالخريطة</span>
+        </button>
+      </div>
+
+      {/* Live Batch Dispatch Summary & Real-time Polling Panel */}
+      {activeDispatch && (
+        <section className="bg-surface-container rounded-2xl p-4 border border-secondary/30 shadow-lg space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-secondary/15 text-secondary flex items-center justify-center shrink-0">
+                <Route className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-on-surface">متابعة التوزيع الفوري</h2>
+                {hasOfferingBatch ? (
+                  <p className="text-[11px] text-secondary font-semibold flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-full bg-secondary animate-pulse" />
+                    <span>تحديث تلقائي كل 9 ثوانٍ</span>
+                  </p>
+                ) : (
+                  lastUpdatedLabel && (
+                    <p className="text-[11px] text-on-surface-variant font-telemetry">
+                      آخر تحديث: {lastUpdatedLabel}
+                    </p>
+                  )
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void refreshBatchStatus()}
+                disabled={statusLoading}
+                className="h-9 px-3 rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${statusLoading ? 'animate-spin' : ''}`} />
+                <span>تحديث</span>
+              </button>
+              {!hasOfferingBatch && (
+                <button
+                  type="button"
+                  onClick={handleDismissDispatch}
+                  aria-label="إغلاق لوحة المتابعة"
+                  className="h-9 w-9 rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface-variant flex items-center justify-center transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* batches_summary Banner */}
+          <div className="rounded-xl bg-secondary/10 border border-secondary/25 px-3.5 py-2.5 flex items-start gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-secondary shrink-0 mt-0.5" />
+            <p className="text-xs font-bold text-on-surface leading-relaxed">
+              {buildSummaryText(activeDispatch.batchesSummary, activeDispatch.batches)}
+            </p>
+          </div>
+
+          {statusError && (
+            <p className="text-[11px] font-semibold text-error flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{statusError}</span>
+            </p>
+          )}
+
+          {/* Individual Dispatch Batches */}
+          <div className="space-y-2.5">
+            {activeDispatch.batches.map((batch, idx) => {
+              const isOffering = batch.status === 'offering';
+              const isAssigned = batch.status === 'assigned';
+              const isManual = batch.status === 'needs_manual';
+
+              const statusText = isOffering
+                ? batch.wave
+                  ? `جاري البحث عن أقرب مندوب... (الموجة ${batch.wave})`
+                  : 'جاري البحث عن أقرب مندوب...'
+                : isAssigned
+                ? `قبل المندوب ${batch.courierName || 'المعتمد'} وهو في طريقه للاستلام`
+                : isManual
+                ? 'تم استلام الطلبات وجارٍ التخصيص من الإدارة'
+                : batch.statusLabel || 'تم استلام خط السير';
+
+              return (
+                <div
+                  key={batch.id}
+                  className={`rounded-xl p-3.5 border space-y-2.5 ${
+                    isAssigned
+                      ? 'bg-secondary/10 border-secondary/35'
+                      : isOffering
+                      ? 'bg-primary-container/25 border-primary/30'
+                      : isManual
+                      ? 'bg-tertiary-container/25 border-tertiary/30'
+                      : 'bg-surface-container-low border-outline-variant/20'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {isOffering ? (
+                        <RefreshCw className="w-4 h-4 text-primary animate-spin shrink-0" />
+                      ) : isAssigned ? (
+                        <Truck className="w-4 h-4 text-secondary shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 text-tertiary shrink-0" />
+                      )}
+                      <span className="text-xs font-bold text-on-surface">
+                        {batch.routeLabel || `خط سير #${idx + 1}`}
+                        {batch.code ? ` (${batch.code})` : ''}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[11px] font-telemetry text-on-surface-variant">
+                      <span>{formatArabicOrdersCount(batch.ordersCount || 1)}</span>
+                      {batch.maxDistanceKm ? <span>· بحد أقصى {batch.maxDistanceKm} كم</span> : null}
+                    </div>
+                  </div>
+
+                  <p
+                    className={`text-xs font-bold leading-relaxed ${
+                      isAssigned
+                        ? 'text-secondary'
+                        : isOffering
+                        ? 'text-primary'
+                        : isManual
+                        ? 'text-tertiary'
+                        : 'text-on-surface'
+                    }`}
+                  >
+                    {statusText}
+                  </p>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {isAssigned && batch.courierPhone && (
+                      <a
+                        href={`tel:${batch.courierPhone}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-secondary text-on-secondary text-xs font-bold hover:opacity-95 transition-opacity"
+                      >
+                        <PhoneCall className="w-3.5 h-3.5" />
+                        <span>اتصال بالمندوب</span>
+                      </a>
+                    )}
+
+                    {batch.trackingNumbers.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1 text-[10px] font-telemetry text-on-surface-variant">
+                        {batch.trackingNumbers.slice(0, 6).map((awb) => (
+                          <span
+                            key={awb}
+                            className="px-2 py-0.5 rounded bg-surface-container-lowest border border-outline-variant/20"
+                          >
+                            {awb}
+                          </span>
+                        ))}
+                        {batch.trackingNumbers.length > 6 && (
+                          <span>+{batch.trackingNumbers.length - 6}</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Meta Error Banner */}
+      {metaError && (
+        <div className="rounded-xl bg-error-container/25 border border-error/25 p-3 flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-error">{metaError}</span>
+          <button
+            type="button"
+            onClick={() => void loadMeta()}
+            className="px-3 py-1 rounded-lg bg-error text-on-error text-xs font-bold shrink-0"
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+      )}
+
+      {/* Smart WhatsApp Paste Card */}
+      <section className="bg-surface-container rounded-2xl p-3.5 border border-primary/20 shadow-sm space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => void handleSmartPasteClick()}
+            className="flex-1 min-w-[200px] h-11 px-4 rounded-xl bg-primary text-on-primary text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm hover:opacity-95 active:scale-[0.99] transition-all"
+          >
+            <ClipboardPaste className="w-4 h-4 shrink-0" />
+            <span>لصق ذكي من واتساب</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPasteBoxOpen((prev) => !prev)}
+            className="h-11 px-3 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-semibold transition-colors shrink-0"
+          >
+            {pasteBoxOpen ? 'إخفاء المربع' : 'لصق يدوي'}
+          </button>
+        </div>
+
+        {pasteSummary && (
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-secondary">
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span>{pasteSummary}</span>
+          </div>
+        )}
+
+        {pasteBoxOpen && (
+          <div className="space-y-2 pt-1">
+            <textarea
+              rows={3}
+              value={pasteRawText}
+              onChange={(e) => setPasteRawText(e.target.value)}
+              placeholder={'الصق رسالة العميل من واتساب هنا...\nمثال: أحمد علي 01012345678 مدينة نصر شارع عباس العقاد عمارة 5 - تيشيرت أسود - 250 ج'}
+              className="w-full rounded-xl bg-surface-container-lowest text-on-surface text-xs p-3 outline-none focus:ring-1 focus:ring-primary/50 placeholder:text-outline resize-none text-right"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPasteRawText('');
+                  setPasteBoxOpen(false);
+                }}
+                className="px-3 py-2 rounded-lg bg-surface-container-high text-on-surface-variant text-xs font-semibold"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={() => applyParsedWhatsAppText(pasteRawText)}
+                className="px-4 py-2 rounded-lg bg-secondary text-on-secondary text-xs font-bold flex items-center gap-1.5"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>استخراج وتعبئة تلقائية</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Main Quick Order Form */}
+      <form
+        onSubmit={handleSubmitBatch}
+        className="bg-surface-container rounded-2xl p-4 lg:p-5 shadow-md space-y-4"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* 1. Customer Phone (First for instant lookup) */}
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold text-on-surface-variant flex items-center justify-between gap-1">
+              <span className="flex items-center gap-1">
+                <span>رقم موبايل العميل</span>
+                <span className="text-error font-bold">*</span>
+              </span>
+              {lookupLoading && (
+                <span className="text-[10px] text-primary flex items-center gap-1">
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  <span>جاري البحث...</span>
+                </span>
+              )}
+            </label>
+            <div className="relative flex items-center" dir="ltr">
+              <input
+                ref={phoneInputRef}
+                type="tel"
+                inputMode="numeric"
+                required={queuedOrders.length === 0 || hasAnyDraftInput}
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                placeholder="01XXXXXXXXX"
+                className="w-full h-11 bg-surface-container-lowest text-on-surface font-telemetry text-base rounded-xl px-3 pr-10 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-left"
+              />
+              <Smartphone className="w-4 h-4 absolute right-3 text-on-surface-variant pointer-events-none" />
+            </div>
+            {lookupMatchedInfo && (
+              <span className="text-[11px] font-bold text-secondary flex items-center gap-1">
+                <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>{lookupMatchedInfo}</span>
+              </span>
+            )}
+          </div>
+
+          {/* 2. Customer Name */}
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1">
+              <span>اسم المستلم</span>
+              <span className="text-error font-bold">*</span>
+            </label>
+            <input
+              type="text"
+              required={queuedOrders.length === 0 || hasAnyDraftInput}
+              value={customerName}
+              onChange={(e) => setCustomerName(e.target.value)}
+              placeholder="الاسم الكامل للمستلم"
+              className="w-full h-11 bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-right"
+            />
+          </div>
+        </div>
+
+        {/* 3. Governorate & Area */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="flex flex-col gap-1.5 min-w-0">
+            <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1">
+              <span>المحافظة</span>
+              <span className="text-error font-bold">*</span>
+            </label>
+            <div className="relative">
+              <select
+                disabled={metaLoading}
+                required={(queuedOrders.length === 0 || hasAnyDraftInput) && governorates.length > 0}
+                value={governorateId}
+                onChange={(e) => {
+                  const nextGov = e.target.value;
+                  setGovernorateId(nextGov);
+                  const firstArea = areas.find((a) => a.governorateId === nextGov);
+                  setAreaId(firstArea ? firstArea.id : '');
+                }}
+                className="w-full h-11 appearance-none bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 pl-9 outline-none focus:ring-2 focus:ring-secondary/40 text-right cursor-pointer disabled:opacity-60"
+              >
+                {metaLoading ? (
+                  <option value="">جاري تحميل المحافظات...</option>
+                ) : governorates.length === 0 ? (
+                  <option value="">غير محددة</option>
+                ) : (
+                  governorates.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))
+                )}
+              </select>
+              <ChevronDown className="w-4 h-4 absolute left-3 top-3.5 text-on-surface-variant pointer-events-none" />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5 min-w-0">
+            <label className="text-xs font-semibold text-on-surface-variant">المنطقة</label>
+            <div className="relative">
+              <select
+                disabled={metaLoading || filteredAreas.length === 0}
+                value={areaId}
+                onChange={(e) => setAreaId(e.target.value)}
+                className="w-full h-11 appearance-none bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 pl-9 outline-none focus:ring-2 focus:ring-secondary/40 text-right cursor-pointer disabled:opacity-60"
+              >
+                {filteredAreas.length === 0 ? (
+                  <option value="">كل المناطق</option>
+                ) : (
+                  filteredAreas.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))
+                )}
+              </select>
+              <ChevronDown className="w-4 h-4 absolute left-3 top-3.5 text-on-surface-variant pointer-events-none" />
+            </div>
+          </div>
+        </div>
+
+        {/* 4. Address + Voice Dictation + Optional Google Maps URL */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1">
+              <span>العنوان التفصيلي</span>
+              <span className="text-error font-bold">*</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => setShowMapsInput((prev) => !prev)}
+              className="text-[11px] font-semibold text-primary hover:underline flex items-center gap-1"
+            >
+              <Link2 className="w-3 h-3" />
+              <span>{showMapsInput ? 'إخفاء رابط جوجل' : 'إرفاق رابط خريطة (اختياري)'}</span>
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              required={queuedOrders.length === 0 || hasAnyDraftInput}
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder="الشارع، العمارة، الدور، الشقة، علامة مميزة..."
+              className="flex-1 min-w-0 h-11 bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-right"
+            />
+            {voice.supported && (
+              <button
+                type="button"
+                onClick={() =>
+                  voice.toggleListening('address', (text) => {
+                    setAddress((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+                  })
+                }
+                aria-label="إملاء العنوان صوتياً"
+                className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                  voice.listeningField === 'address'
+                    ? 'bg-error text-on-error animate-pulse'
+                    : 'bg-surface-container-high text-on-surface-variant hover:text-primary'
+                }`}
+              >
+                {voice.listeningField === 'address' ? (
+                  <MicOff className="w-5 h-5" />
+                ) : (
+                  <Mic className="w-5 h-5" />
+                )}
+              </button>
+            )}
+          </div>
+
+          {showMapsInput && (
+            <div className="relative flex items-center pt-1" dir="ltr">
+              <input
+                type="url"
+                value={mapsUrl}
+                onChange={(e) => handleMapsUrlChange(e.target.value)}
+                placeholder="https://maps.google.com/?q=..."
+                className="w-full h-10 bg-surface-container-lowest text-on-surface text-xs font-telemetry rounded-xl px-3 pr-9 outline-none focus:ring-1 focus:ring-primary/50 placeholder:text-outline text-left"
+              />
+              <Link2 className="w-3.5 h-3.5 absolute right-3 text-on-surface-variant pointer-events-none" />
+            </div>
+          )}
+        </div>
+
+        {/* 5. Content Description + Voice Dictation */}
+        <div className="flex flex-col gap-1.5">
+          <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1.5">
+            <Package className="w-3.5 h-3.5 text-primary" />
+            <span>محتوى الطلب / إيه اللي جوه الأوردر</span>
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={contentDescription}
+              onChange={(e) => setContentDescription(e.target.value)}
+              placeholder="مثال: 2 تيشيرت أسود مقاس L + شنطة جلد"
+              className="flex-1 min-w-0 h-11 bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-right"
+            />
+            {voice.supported && (
+              <button
+                type="button"
+                onClick={() =>
+                  voice.toggleListening('content', (text) => {
+                    setContentDescription((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+                  })
+                }
+                aria-label="إملاء محتوى الطلب صوتياً"
+                className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                  voice.listeningField === 'content'
+                    ? 'bg-error text-on-error animate-pulse'
+                    : 'bg-surface-container-high text-on-surface-variant hover:text-primary'
+                }`}
+              >
+                {voice.listeningField === 'content' ? (
+                  <MicOff className="w-5 h-5" />
+                ) : (
+                  <Mic className="w-5 h-5" />
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 6. COD Amount + Quick Preset Chips */}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1.5">
+              <Wallet className="w-3.5 h-3.5 text-secondary" />
+              <span>المبلغ المطلوب تحصيله (COD)</span>
+            </label>
+            <span className="text-[11px] font-bold text-secondary">
+              {paymentMethod === 'prepaid' ? 'مدفوع مسبقاً' : `تحصيل كاش (${activeCurrency})`}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+            <div className="sm:col-span-4 relative flex items-center" dir="ltr">
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="any"
+                disabled={paymentMethod === 'prepaid'}
+                value={paymentMethod === 'prepaid' ? '0' : codAmountInput}
+                onChange={(e) => {
+                  setPaymentMethod('cod');
+                  setCodAmountInput(e.target.value);
+                }}
+                placeholder="0"
+                className="w-full h-11 bg-surface-container-lowest text-on-surface font-telemetry text-base font-bold rounded-xl px-3 pl-12 outline-none focus:ring-2 focus:ring-secondary/40 text-right disabled:opacity-55"
+              />
+              <span className="absolute left-3 text-xs font-semibold text-on-surface-variant pointer-events-none">
+                {activeCurrency}
+              </span>
+            </div>
+
+            <div className="sm:col-span-8 flex flex-wrap items-center gap-1.5">
+              {QUICK_COD_PRESETS.map((amount) => {
+                const active =
+                  paymentMethod === 'cod' && Number(codAmountInput) === amount;
+                return (
+                  <button
+                    key={amount}
+                    type="button"
+                    onClick={() => {
+                      setPaymentMethod('cod');
+                      setCodAmountInput(String(amount));
+                    }}
+                    className={`h-9 px-3 rounded-lg text-xs font-telemetry font-bold transition-colors ${
+                      active
+                        ? 'bg-secondary text-on-secondary shadow-sm'
+                        : 'bg-surface-container-high text-on-surface hover:bg-surface-bright'
+                    }`}
+                  >
+                    {amount}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPaymentMethod((prev) => {
+                    const next = prev === 'prepaid' ? 'cod' : 'prepaid';
+                    if (next === 'prepaid') setCodAmountInput('0');
+                    return next;
+                  });
+                }}
+                className={`h-9 px-3 rounded-lg text-xs font-bold transition-colors ${
+                  paymentMethod === 'prepaid'
+                    ? 'bg-primary text-on-primary shadow-sm'
+                    : 'bg-surface-container-high text-on-surface-variant hover:bg-surface-bright'
+                }`}
+              >
+                {paymentMethod === 'prepaid' ? 'مدفوع ✓' : 'مدفوع مسبقاً'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* 7. Notes */}
+        <div className="flex flex-col gap-1.5">
+          <label className="text-xs font-semibold text-on-surface-variant">
+            ملاحظات للمندوب (اختياري)
+          </label>
+          <input
+            type="text"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="مثال: الاتصال قبل الوصول بنصف ساعة، قابل للكسر..."
+            className="w-full h-11 bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-right"
+          />
+        </div>
+
+        {formError && (
+          <div className="rounded-xl bg-error-container/25 border border-error/25 px-3 py-2 text-xs font-semibold text-error flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{formError}</span>
+          </div>
+        )}
+
+        {/* Queued Orders List (Multi-order Batch) */}
+        {queuedOrders.length > 0 && (
+          <div className="rounded-xl bg-surface-container-low border border-outline-variant/20 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-on-surface">
+                الطلبات الجاهزة في هذه الدفعة ({formatArabicOrdersCount(queuedOrders.length)})
+              </span>
+              <span className="text-xs font-telemetry font-bold text-secondary">
+                إجمالي التحصيل: {totalQueuedCod.toLocaleString('en-US')} {activeCurrency}
+              </span>
+            </div>
+
+            <div className="space-y-2 max-h-60 overflow-y-auto pl-0.5">
+              {queuedOrders.map((order, index) => (
+                <div
+                  key={order.localId}
+                  className="rounded-lg bg-surface-container-lowest p-2.5 flex items-start justify-between gap-2 border border-outline-variant/15"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-on-surface">
+                      <span className="text-secondary font-telemetry">#{index + 1}</span>
+                      <span className="truncate">{order.customerName}</span>
+                      <span className="text-[11px] font-telemetry text-on-surface-variant" dir="ltr">
+                        {order.customerPhone}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-on-surface-variant truncate">
+                      {[govNameMap.get(order.governorateId), areaNameMap.get(order.areaId), order.address]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="font-telemetry font-bold text-secondary">
+                        {order.paymentMethod === 'prepaid'
+                          ? 'مدفوع مسبقاً'
+                          : `${order.codAmount.toLocaleString('en-US')} ${activeCurrency}`}
+                      </span>
+                      {order.contentDescription && (
+                        <span className="text-on-surface-variant truncate">
+                          · {order.contentDescription}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleEditQueuedOrder(order)}
+                      aria-label="تعديل الطلب"
+                      className="w-8 h-8 rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface-variant flex items-center justify-center"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveQueuedOrder(order.localId)}
+                      aria-label="حذف الطلب"
+                      className="w-8 h-8 rounded-lg bg-error/10 hover:bg-error/20 text-error flex items-center justify-center"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Action Buttons */}
+        <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={handleAddAnotherOrder}
+            disabled={submitting}
+            className="h-12 px-4 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-60 sm:flex-1"
+          >
+            <Plus className="w-4 h-4 text-secondary shrink-0" />
+            <span>إضافة طلب آخر لنفس الدفعة</span>
+          </button>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="h-12 px-5 rounded-xl bg-secondary text-on-secondary text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md hover:opacity-95 active:scale-[0.99] transition-all disabled:opacity-60 sm:flex-[1.3]"
+          >
+            {submitting ? (
+              <>
+                <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+                <span>جاري الإرسال والتوزيع...</span>
+              </>
+            ) : (
+              <>
+                <Send className="w-4 h-4 shrink-0" />
+                <span>
+                  {totalPendingOrdersCount > 1
+                    ? `إرسال الدفعة (${formatArabicOrdersCount(totalPendingOrdersCount)}) وتوزيع خطوط السير`
+                    : 'إرسال الطلب الآن وتوزيع المندوب'}
+                </span>
+              </>
+            )}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};

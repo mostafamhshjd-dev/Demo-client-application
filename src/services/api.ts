@@ -1,8 +1,12 @@
 import {
   AreaOption,
+  BatchStatusResponse,
+  BatchSummaryInfo,
   BranchMode,
   BranchOption,
   DashboardData,
+  DispatchBatchItem,
+  DispatchBatchStatusKey,
   FinanceResponse,
   FinanceTransaction,
   GeocodeSearchResponse,
@@ -17,6 +21,9 @@ import {
   MerchantProfile,
   MetaResponse,
   PriceCalculation,
+  QuickBatchSubmitResult,
+  QuickOrderDraft,
+  RecipientLookupResult,
   RegistrationMetaResponse,
   RegistrationPayload,
   RegistrationResult,
@@ -275,6 +282,7 @@ export function setStoredTenantBranding(branding: TenantBranding): void {
     branchMode: branding.branchMode ?? existing?.branchMode,
     isSingleBranch: branding.isSingleBranch ?? existing?.isSingleBranch,
     liveMapEnabled: branding.liveMapEnabled ?? existing?.liveMapEnabled,
+    dispatchEnabled: branding.dispatchEnabled ?? existing?.dispatchEnabled,
   };
   try {
     localStorage.setItem(getBrandingStorageKey(cleanSlug), JSON.stringify(merged));
@@ -292,6 +300,7 @@ export function patchStoredTenantModeFlags(
     branchMode?: BranchMode;
     isSingleBranch?: boolean;
     liveMapEnabled?: boolean;
+    dispatchEnabled?: boolean;
   }
 ): void {
   const cleanSlug = (slug ?? getStoredTenantSlug()).trim();
@@ -299,7 +308,8 @@ export function patchStoredTenantModeFlags(
   if (
     flags.branchMode === undefined &&
     flags.isSingleBranch === undefined &&
-    flags.liveMapEnabled === undefined
+    flags.liveMapEnabled === undefined &&
+    flags.dispatchEnabled === undefined
   ) {
     return;
   }
@@ -316,6 +326,7 @@ export function patchStoredTenantModeFlags(
     branchMode: flags.branchMode ?? existing?.branchMode,
     isSingleBranch: flags.isSingleBranch ?? existing?.isSingleBranch,
     liveMapEnabled: flags.liveMapEnabled ?? existing?.liveMapEnabled,
+    dispatchEnabled: flags.dispatchEnabled ?? existing?.dispatchEnabled,
   };
   try {
     localStorage.setItem(getBrandingStorageKey(cleanSlug), JSON.stringify(merged));
@@ -1036,11 +1047,13 @@ export function extractTenantModeFlags(
   branchMode?: BranchMode;
   isSingleBranch?: boolean;
   liveMapEnabled?: boolean;
+  dispatchEnabled?: boolean;
 } {
   const ordered = expandModeContainers(containers);
   let branchMode: BranchMode | undefined;
   let explicitSingle: boolean | undefined;
   let explicitLiveMap: boolean | undefined;
+  let explicitDispatch: boolean | undefined;
 
   for (const obj of ordered) {
     if (branchMode === undefined) {
@@ -1052,6 +1065,14 @@ export function extractTenantModeFlags(
     if (explicitLiveMap === undefined) {
       explicitLiveMap = boolVal(
         obj.live_map_enabled ?? obj.liveMapEnabled ?? obj.map_enabled ?? obj.mapEnabled
+      );
+    }
+    if (explicitDispatch === undefined) {
+      explicitDispatch = boolVal(
+        obj.dispatch_enabled ??
+          obj.dispatchEnabled ??
+          obj.smart_dispatch_enabled ??
+          obj.auto_dispatch_enabled
       );
     }
   }
@@ -1072,7 +1093,7 @@ export function extractTenantModeFlags(
     branchMode = isSingleBranch ? (liveMapEnabled ? 'single_map' : 'single') : 'multi';
   }
 
-  return { branchMode, isSingleBranch, liveMapEnabled };
+  return { branchMode, isSingleBranch, liveMapEnabled, dispatchEnabled: explicitDispatch };
 }
 
 function extractTenantBrandingFromContainers(
@@ -1163,7 +1184,8 @@ function extractTenantBrandingFromContainers(
   const hasModeFlags =
     modeFlags.branchMode !== undefined ||
     modeFlags.isSingleBranch !== undefined ||
-    modeFlags.liveMapEnabled !== undefined;
+    modeFlags.liveMapEnabled !== undefined ||
+    modeFlags.dispatchEnabled !== undefined;
 
   if (!slug || (!name && !logoUrl && !apkUrl && !hasModeFlags)) {
     return null;
@@ -1222,6 +1244,7 @@ function mapMerchantProfile(
     branchMode: modeFlags.branchMode ?? branding?.branchMode,
     isSingleBranch: modeFlags.isSingleBranch ?? branding?.isSingleBranch,
     liveMapEnabled: modeFlags.liveMapEnabled ?? branding?.liveMapEnabled,
+    dispatchEnabled: modeFlags.dispatchEnabled ?? branding?.dispatchEnabled,
   };
 }
 
@@ -1328,6 +1351,7 @@ export async function loginMerchant(
       branchMode: merchant.branchMode,
       isSingleBranch: merchant.isSingleBranch,
       liveMapEnabled: merchant.liveMapEnabled,
+      dispatchEnabled: merchant.dispatchEnabled,
     });
   }
   if (syncedBranding) {
@@ -1336,6 +1360,7 @@ export async function loginMerchant(
     merchant.branchMode = merchant.branchMode ?? syncedBranding.branchMode;
     merchant.isSingleBranch = merchant.isSingleBranch ?? syncedBranding.isSingleBranch;
     merchant.liveMapEnabled = merchant.liveMapEnabled ?? syncedBranding.liveMapEnabled;
+    merchant.dispatchEnabled = merchant.dispatchEnabled ?? syncedBranding.dispatchEnabled;
   }
 
   setStoredToken(token);
@@ -1459,6 +1484,7 @@ export async function fetchRegistrationMeta(
     branchMode: parsed.branchMode,
     isSingleBranch: parsed.isSingleBranch,
     liveMapEnabled: parsed.liveMapEnabled,
+    dispatchEnabled: parsed.dispatchEnabled,
   });
   return parsed;
 }
@@ -2319,13 +2345,495 @@ export async function fetchProfile(): Promise<MerchantProfile> {
       mapped.branchMode = mapped.branchMode ?? syncedBranding.branchMode;
       mapped.isSingleBranch = mapped.isSingleBranch ?? syncedBranding.isSingleBranch;
       mapped.liveMapEnabled = mapped.liveMapEnabled ?? syncedBranding.liveMapEnabled;
+      mapped.dispatchEnabled = mapped.dispatchEnabled ?? syncedBranding.dispatchEnabled;
     }
     patchStoredTenantModeFlags(resolvedSlug, {
       branchMode: mapped.branchMode,
       isSingleBranch: mapped.isSingleBranch,
       liveMapEnabled: mapped.liveMapEnabled,
+      dispatchEnabled: mapped.dispatchEnabled,
     });
   }
   setStoredMerchant(mapped);
   return mapped;
 }
+
+// 9. Quick Order & Real-time Smart Dispatch API (single_map + dispatch_enabled)
+function normalizeDispatchStatusKey(raw: unknown): DispatchBatchStatusKey {
+  const s = str(raw).trim().toLowerCase();
+  if (!s) return 'other';
+  if (
+    s === 'offering' ||
+    s === 'searching' ||
+    s === 'pending_offer' ||
+    s === 'broadcasting' ||
+    s.includes('offer')
+  ) {
+    return 'offering';
+  }
+  if (
+    s === 'assigned' ||
+    s === 'accepted' ||
+    s === 'picked_up' ||
+    s === 'in_transit' ||
+    s === 'on_the_way' ||
+    s.includes('assign') ||
+    s.includes('accept')
+  ) {
+    return 'assigned';
+  }
+  if (
+    s === 'needs_manual' ||
+    s === 'manual' ||
+    s === 'unassigned' ||
+    s === 'pending_manual' ||
+    s === 'escalated' ||
+    s.includes('manual')
+  ) {
+    return 'needs_manual';
+  }
+  if (s === 'completed' || s === 'delivered' || s === 'done') {
+    return 'completed';
+  }
+  if (s === 'cancelled' || s === 'canceled') {
+    return 'cancelled';
+  }
+  return 'other';
+}
+
+function parseBatchesSummary(rawSummary: unknown, fallbackBatches?: DispatchBatchItem[]): BatchSummaryInfo | null {
+  if (typeof rawSummary === 'string' && rawSummary.trim().length > 0) {
+    return { message: rawSummary.trim() };
+  }
+  if (rawSummary && typeof rawSummary === 'object' && !Array.isArray(rawSummary)) {
+    const obj = rawSummary as Record<string, unknown>;
+    const ordersCount = num(
+      obj.orders_count ?? obj.shipments_count ?? obj.total_orders ?? obj.orders ?? obj.count,
+      NaN
+    );
+    const batchesCount = num(
+      obj.batches_count ?? obj.routes_count ?? obj.total_batches ?? obj.routes ?? obj.batches,
+      NaN
+    );
+    const maxDistanceKm = num(
+      obj.max_distance_km ?? obj.max_km ?? obj.radius_km ?? obj.cluster_distance_km,
+      NaN
+    );
+    const message = nonEmptyStr(obj.message, obj.summary, obj.label, obj.text);
+    const result: BatchSummaryInfo = {
+      ordersCount: Number.isNaN(ordersCount) ? undefined : ordersCount,
+      batchesCount: Number.isNaN(batchesCount) ? undefined : batchesCount,
+      maxDistanceKm: Number.isNaN(maxDistanceKm) ? undefined : maxDistanceKm,
+      message,
+    };
+    if (
+      result.ordersCount !== undefined ||
+      result.batchesCount !== undefined ||
+      result.maxDistanceKm !== undefined ||
+      result.message
+    ) {
+      return result;
+    }
+  }
+  if (Array.isArray(rawSummary) && rawSummary.length > 0) {
+    const totalOrders = rawSummary.reduce((acc, item) => {
+      const obj = (item || {}) as Record<string, unknown>;
+      return acc + num(obj.orders_count ?? obj.shipments_count ?? obj.count, 0);
+    }, 0);
+    const distances = rawSummary
+      .map((item) => {
+        const obj = (item || {}) as Record<string, unknown>;
+        return num(obj.max_distance_km ?? obj.max_km ?? obj.radius_km, NaN);
+      })
+      .filter((v) => !Number.isNaN(v) && v > 0);
+    return {
+      batchesCount: rawSummary.length,
+      ordersCount: totalOrders > 0 ? totalOrders : undefined,
+      maxDistanceKm: distances.length > 0 ? Math.max(...distances) : undefined,
+    };
+  }
+  if (fallbackBatches && fallbackBatches.length > 0) {
+    const totalOrders = fallbackBatches.reduce((acc, b) => acc + (b.ordersCount || 0), 0);
+    const distances = fallbackBatches
+      .map((b) => b.maxDistanceKm)
+      .filter((v): v is number => typeof v === 'number' && v > 0);
+    return {
+      batchesCount: fallbackBatches.length,
+      ordersCount: totalOrders > 0 ? totalOrders : undefined,
+      maxDistanceKm: distances.length > 0 ? Math.max(...distances) : undefined,
+    };
+  }
+  return null;
+}
+
+function mapDispatchBatchItem(raw: unknown): DispatchBatchItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = str(obj.id || obj.batch_id || obj.dispatch_batch_id || obj.code);
+  if (!id) return null;
+
+  const courierObj =
+    obj.courier && typeof obj.courier === 'object'
+      ? (obj.courier as Record<string, unknown>)
+      : obj.driver && typeof obj.driver === 'object'
+      ? (obj.driver as Record<string, unknown>)
+      : undefined;
+
+  const rawStatus = str(obj.status || obj.dispatch_status || obj.state);
+  const status = normalizeDispatchStatusKey(rawStatus);
+  const waveVal = num(
+    obj.wave ?? obj.current_wave ?? obj.offer_wave ?? obj.wave_number ?? obj.round,
+    NaN
+  );
+  const ordersCountVal = num(
+    obj.orders_count ?? obj.shipments_count ?? obj.total_orders ?? obj.count,
+    0
+  );
+  const maxDistanceVal = num(
+    obj.max_distance_km ?? obj.max_km ?? obj.cluster_distance_km ?? obj.distance_km,
+    NaN
+  );
+
+  const rawTracking = obj.tracking_numbers ?? obj.awbs ?? obj.shipments;
+  const trackingNumbers: string[] = Array.isArray(rawTracking)
+    ? rawTracking
+        .map((t) => {
+          if (typeof t === 'string' || typeof t === 'number') return String(t);
+          if (t && typeof t === 'object') {
+            const tObj = t as Record<string, unknown>;
+            return str(tObj.tracking_number || tObj.tracking_no || tObj.awb);
+          }
+          return '';
+        })
+        .filter(Boolean)
+    : [];
+
+  return {
+    id,
+    code: nonEmptyStr(obj.code, obj.batch_code, obj.batch_number, obj.route_code),
+    status,
+    statusRaw: rawStatus || undefined,
+    statusLabel: nonEmptyStr(obj.status_label, obj.status_ar, obj.message, obj.label),
+    wave: !Number.isNaN(waveVal) && waveVal > 0 ? Math.round(waveVal) : undefined,
+    courierName: nonEmptyStr(
+      obj.courier_name,
+      obj.driver_name,
+      obj.assigned_courier_name,
+      courierObj?.name,
+      courierObj?.full_name
+    ),
+    courierPhone: nonEmptyStr(
+      obj.courier_phone,
+      obj.driver_phone,
+      obj.assigned_courier_phone,
+      courierObj?.phone,
+      courierObj?.mobile
+    ),
+    ordersCount: ordersCountVal > 0 ? ordersCountVal : trackingNumbers.length,
+    maxDistanceKm: !Number.isNaN(maxDistanceVal) && maxDistanceVal > 0 ? maxDistanceVal : undefined,
+    routeLabel: nonEmptyStr(obj.route_name, obj.route_label, obj.zone_name, obj.area_name, obj.title),
+    trackingNumbers,
+    updatedAt: nonEmptyStr(obj.updated_at, obj.last_updated_at, obj.assigned_at, obj.created_at),
+  };
+}
+
+export async function lookupRecipientByPhone(
+  phone: string,
+  signal?: AbortSignal
+): Promise<RecipientLookupResult | null> {
+  const cleanPhone = phone.replace(/[^\d+]/g, '').trim();
+  if (cleanPhone.length < 8) return null;
+
+  const tenantSlug = getStoredTenantSlug();
+  const res = await apiRequest<Record<string, unknown>>('/client/recipient_lookup.php', {
+    method: 'GET',
+    params: {
+      phone: cleanPhone,
+      c: tenantSlug || undefined,
+    },
+    signal,
+  });
+
+  const data = (res.data as Record<string, unknown>) || res;
+  const recipientObj =
+    (data.recipient as Record<string, unknown> | undefined) ||
+    (data.customer as Record<string, unknown> | undefined) ||
+    data;
+
+  const explicitFound = boolVal(res.found ?? data.found ?? recipientObj.found);
+  const name = nonEmptyStr(
+    recipientObj.receiver_name,
+    recipientObj.customer_name,
+    recipientObj.name,
+    recipientObj.full_name
+  );
+  const address = nonEmptyStr(
+    recipientObj.address,
+    recipientObj.full_address,
+    recipientObj.street_address
+  );
+  const governorateId = nonEmptyStr(recipientObj.governorate_id, recipientObj.gov_id);
+  const governorateName = nonEmptyStr(recipientObj.governorate_name, recipientObj.governorate);
+  const areaId = nonEmptyStr(recipientObj.area_id, recipientObj.region_id);
+  const areaName = nonEmptyStr(recipientObj.area_name, recipientObj.area);
+
+  const hasData = Boolean(name || address || governorateId || areaId);
+  if (explicitFound === false || !hasData) {
+    return { found: false };
+  }
+
+  const coords = parseValidCoords(
+    recipientObj.lat ?? recipientObj.dest_lat ?? recipientObj.address_lat,
+    recipientObj.lng ?? recipientObj.lon ?? recipientObj.dest_lng ?? recipientObj.address_lng
+  );
+  const ordersCountVal = num(recipientObj.orders_count ?? recipientObj.shipments_count, NaN);
+
+  return {
+    found: true,
+    name,
+    phone: nonEmptyStr(recipientObj.phone, recipientObj.customer_phone, cleanPhone),
+    governorateId,
+    governorateName,
+    areaId,
+    areaName,
+    address,
+    contentDescription: nonEmptyStr(
+      recipientObj.content_description,
+      recipientObj.contents,
+      recipientObj.last_content
+    ),
+    notes: nonEmptyStr(recipientObj.notes, recipientObj.last_notes),
+    mapsUrl: nonEmptyStr(recipientObj.maps_url, recipientObj.google_maps_url, recipientObj.location_url),
+    lat: coords.lat,
+    lng: coords.lng,
+    ordersCount: Number.isNaN(ordersCountVal) ? undefined : ordersCountVal,
+  };
+}
+
+export async function submitQuickOrderBatch(
+  orders: QuickOrderDraft[]
+): Promise<QuickBatchSubmitResult> {
+  if (!orders.length) {
+    throw new ApiError('أضف طلباً واحداً على الأقل قبل الإرسال', 422);
+  }
+  if (createShipmentInFlight) {
+    throw new ApiError('جاري إرسال الطلبات بالفعل، يرجى الانتظار...', 429);
+  }
+
+  const tenantSlug = getStoredTenantSlug();
+  const formattedOrders = orders.map((order) => {
+    const cleanName = order.customerName.trim();
+    const cleanPhone = order.customerPhone.trim();
+    const cleanAddress = order.address.trim();
+    const cleanContent = order.contentDescription.trim();
+    const cleanNotes = order.notes.trim();
+    const cleanMapsUrl = (order.mapsUrl || '').trim();
+    const codValue = order.paymentMethod === 'prepaid' ? 0 : Math.max(0, Number(order.codAmount) || 0);
+
+    const item: Record<string, unknown> = {
+      receiver_name: cleanName,
+      customer_name: cleanName,
+      customer_phone: cleanPhone,
+      phone: cleanPhone,
+      governorate_id: order.governorateId || undefined,
+      area_id: order.areaId || undefined,
+      address: cleanAddress,
+      intake_type: 'pickup',
+      weight: 1,
+      pieces: 1,
+      quantity: 1,
+      shipment_value: codValue,
+      cod_amount: codValue,
+      payment_method: order.paymentMethod,
+      is_prepaid: order.paymentMethod === 'prepaid' ? 1 : 0,
+      quick_order: 1,
+      auto_geocode: 1,
+    };
+
+    if (cleanContent) {
+      item.content_description = cleanContent;
+      item.contents = cleanContent;
+      item.items_description = cleanContent;
+    }
+    if (cleanNotes) {
+      item.notes = cleanNotes;
+    }
+    if (cleanMapsUrl) {
+      item.maps_url = cleanMapsUrl;
+      item.google_maps_url = cleanMapsUrl;
+      item.location_url = cleanMapsUrl;
+    }
+    if (typeof order.lat === 'number' && !Number.isNaN(order.lat) && order.lat !== 0) {
+      item.dest_lat = order.lat;
+      item.lat = order.lat;
+      item.address_lat = order.lat;
+    }
+    if (typeof order.lng === 'number' && !Number.isNaN(order.lng) && order.lng !== 0) {
+      item.dest_lng = order.lng;
+      item.lng = order.lng;
+      item.address_lng = order.lng;
+    }
+    return item;
+  });
+
+  const body: Record<string, unknown> = {
+    ...(formattedOrders.length === 1 ? formattedOrders[0] : {}),
+    orders: formattedOrders,
+    shipments: formattedOrders,
+    batch_mode: formattedOrders.length > 1 ? 1 : 0,
+    quick_order: 1,
+    auto_dispatch: 1,
+    auto_geocode: 1,
+    intake_type: 'pickup',
+    ...(tenantSlug ? { tenant_slug: tenantSlug, c: tenantSlug } : {}),
+  };
+
+  createShipmentInFlight = true;
+  try {
+    const res = await apiRequest<Record<string, unknown>>('/client/create_shipment.php', {
+      method: 'POST',
+      body,
+    });
+    const data = (res.data as Record<string, unknown>) || res;
+
+    const rawBatchesList =
+      (Array.isArray(data.batches) ? data.batches : null) ||
+      (Array.isArray(res.batches) ? res.batches : null) ||
+      (Array.isArray(data.dispatch_batches) ? data.dispatch_batches : null) ||
+      (Array.isArray(res.dispatch_batches) ? res.dispatch_batches : null) ||
+      (Array.isArray(data.batches_summary) ? data.batches_summary : null) ||
+      (Array.isArray(res.batches_summary) ? res.batches_summary : null) ||
+      [];
+
+    const batches: DispatchBatchItem[] = rawBatchesList
+      .map(mapDispatchBatchItem)
+      .filter((b): b is DispatchBatchItem => Boolean(b));
+
+    const singleBatchId = nonEmptyStr(
+      data.batch_id,
+      res.batch_id,
+      data.dispatch_batch_id,
+      res.dispatch_batch_id
+    );
+    if (singleBatchId && batches.length === 0) {
+      batches.push({
+        id: singleBatchId,
+        status: normalizeDispatchStatusKey(data.dispatch_status ?? res.dispatch_status ?? 'offering'),
+        ordersCount: orders.length,
+        trackingNumbers: [],
+      });
+    }
+
+    const rawBatchIds = data.batch_ids ?? res.batch_ids;
+    const batchIdsSet = new Set<string>(batches.map((b) => b.id));
+    if (Array.isArray(rawBatchIds)) {
+      rawBatchIds.forEach((id) => {
+        const clean = str(id).trim();
+        if (clean) batchIdsSet.add(clean);
+      });
+    }
+    if (singleBatchId) batchIdsSet.add(singleBatchId);
+
+    const trackingSet = new Set<string>();
+    const rawCreated =
+      (Array.isArray(data.created_shipments) ? data.created_shipments : null) ||
+      (Array.isArray(data.shipments) ? data.shipments : null) ||
+      (Array.isArray(res.shipments) ? res.shipments : null) ||
+      (Array.isArray(data.orders) ? data.orders : null) ||
+      [];
+
+    rawCreated.forEach((s) => {
+      if (s && typeof s === 'object') {
+        const sObj = s as Record<string, unknown>;
+        const awb = nonEmptyStr(sObj.tracking_number, sObj.tracking_no, sObj.awb);
+        if (awb) trackingSet.add(awb);
+      }
+    });
+
+    const singleShipmentObj =
+      data.shipment && typeof data.shipment === 'object'
+        ? (data.shipment as Record<string, unknown>)
+        : undefined;
+    const singleAwb = nonEmptyStr(
+      singleShipmentObj?.tracking_number,
+      singleShipmentObj?.tracking_no,
+      data.tracking_number,
+      data.tracking_no,
+      res.tracking_number
+    );
+    if (singleAwb) trackingSet.add(singleAwb);
+
+    batches.forEach((b) => b.trackingNumbers.forEach((t) => trackingSet.add(t)));
+
+    const batchesSummary = parseBatchesSummary(
+      data.batches_summary ?? res.batches_summary ?? data.summary ?? res.summary,
+      batches
+    );
+
+    return {
+      message: str(res.message || data.message, 'تم استلام الطلبات وبدء التوزيع الذكي بنجاح'),
+      batchIds: Array.from(batchIdsSet),
+      trackingNumbers: Array.from(trackingSet),
+      ordersCount: batchesSummary?.ordersCount ?? (trackingSet.size || orders.length),
+      batchesSummary,
+      batches,
+    };
+  } finally {
+    createShipmentInFlight = false;
+  }
+}
+
+export async function fetchBatchStatus(
+  batchIds?: string[],
+  signal?: AbortSignal
+): Promise<BatchStatusResponse> {
+  const tenantSlug = getStoredTenantSlug();
+  const cleanIds = (batchIds || []).map((id) => id.trim()).filter(Boolean);
+
+  const res = await apiRequest<Record<string, unknown>>('/client/batch_status.php', {
+    method: 'GET',
+    params: {
+      batch_ids: cleanIds.length > 0 ? cleanIds.join(',') : undefined,
+      batch_id: cleanIds.length === 1 ? cleanIds[0] : undefined,
+      c: tenantSlug || undefined,
+    },
+    signal,
+  });
+
+  const data = (res.data as Record<string, unknown>) || res;
+  const rawList =
+    (Array.isArray(data.batches) ? data.batches : null) ||
+    (Array.isArray(res.batches) ? res.batches : null) ||
+    (Array.isArray(data.dispatch_batches) ? data.dispatch_batches : null) ||
+    (Array.isArray(res.dispatch_batches) ? res.dispatch_batches : null) ||
+    (Array.isArray(data.items) ? data.items : null) ||
+    (Array.isArray(data) ? data : null);
+
+  let batches: DispatchBatchItem[] = [];
+  if (rawList) {
+    batches = rawList
+      .map(mapDispatchBatchItem)
+      .filter((b): b is DispatchBatchItem => Boolean(b));
+  } else if (data.batch && typeof data.batch === 'object') {
+    const one = mapDispatchBatchItem(data.batch);
+    if (one) batches = [one];
+  } else {
+    const one = mapDispatchBatchItem(data);
+    if (one) batches = [one];
+  }
+
+  const batchesSummary = parseBatchesSummary(
+    data.batches_summary ?? res.batches_summary ?? data.summary ?? res.summary,
+    batches
+  );
+
+  const hasOffering = batches.some((b) => b.status === 'offering');
+
+  return {
+    batches,
+    batchesSummary,
+    hasOffering,
+    message: nonEmptyStr(res.message, data.message),
+  };
+}
+

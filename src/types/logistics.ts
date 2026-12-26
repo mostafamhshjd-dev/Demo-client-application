@@ -2,6 +2,7 @@ export type RouteId =
   | 'merchant-dashboard'
   | 'shipments-hub'
   | 'create-dispatch-order'
+  | 'quick-order'
   | 'live-fleet-map'
   | 'merchant-wallet-account'
   | 'shipment-live-tracking'
@@ -122,6 +123,7 @@ export interface MetaResponse {
   branchMode?: BranchMode;
   isSingleBranch?: boolean;
   liveMapEnabled?: boolean;
+  dispatchEnabled?: boolean;
 }
 
 export interface PriceCalculation {
@@ -217,6 +219,7 @@ export interface TenantBranding {
   branchMode?: BranchMode;
   isSingleBranch?: boolean;
   liveMapEnabled?: boolean;
+  dispatchEnabled?: boolean;
 }
 
 export interface MerchantProfile {
@@ -236,6 +239,7 @@ export interface MerchantProfile {
   branchMode?: BranchMode;
   isSingleBranch?: boolean;
   liveMapEnabled?: boolean;
+  dispatchEnabled?: boolean;
 }
 
 export interface BranchOption {
@@ -252,6 +256,7 @@ export interface RegistrationMetaResponse {
   branchMode?: BranchMode;
   isSingleBranch?: boolean;
   liveMapEnabled?: boolean;
+  dispatchEnabled?: boolean;
 }
 
 export interface RegistrationPayload {
@@ -293,3 +298,84 @@ export interface LiveMapResponse {
   shipments?: Shipment[];
   currencySymbol?: string;
 }
+
+export interface RecipientLookupResult {
+  found: boolean;
+  name?: string;
+  phone?: string;
+  governorateId?: string;
+  governorateName?: string;
+  areaId?: string;
+  areaName?: string;
+  address?: string;
+  contentDescription?: string;
+  notes?: string;
+  mapsUrl?: string;
+  lat?: number;
+  lng?: number;
+  ordersCount?: number;
+}
+
+export interface QuickOrderDraft {
+  localId: string;
+  customerPhone: string;
+  customerName: string;
+  governorateId: string;
+  areaId: string;
+  address: string;
+  mapsUrl?: string;
+  lat?: number;
+  lng?: number;
+  contentDescription: string;
+  paymentMethod: 'cod' | 'prepaid';
+  codAmount: number;
+  notes: string;
+}
+
+export interface BatchSummaryInfo {
+  ordersCount?: number;
+  batchesCount?: number;
+  maxDistanceKm?: number;
+  message?: string;
+}
+
+export type DispatchBatchStatusKey =
+  | 'offering'
+  | 'assigned'
+  | 'needs_manual'
+  | 'completed'
+  | 'cancelled'
+  | 'other';
+
+export interface DispatchBatchItem {
+  id: string;
+  code?: string;
+  status: DispatchBatchStatusKey;
+  statusRaw?: string;
+  statusLabel?: string;
+  wave?: number;
+  courierName?: string;
+  courierPhone?: string;
+  ordersCount: number;
+  maxDistanceKm?: number;
+  routeLabel?: string;
+  trackingNumbers: string[];
+  updatedAt?: string;
+}
+
+export interface QuickBatchSubmitResult {
+  message: string;
+  batchIds: string[];
+  trackingNumbers: string[];
+  ordersCount: number;
+  batchesSummary: BatchSummaryInfo | null;
+  batches: DispatchBatchItem[];
+}
+
+export interface BatchStatusResponse {
+  batches: DispatchBatchItem[];
+  batchesSummary: BatchSummaryInfo | null;
+  hasOffering: boolean;
+  message?: string;
+}
+

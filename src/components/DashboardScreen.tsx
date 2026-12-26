@@ -28,6 +28,7 @@ interface DashboardScreenProps {
   branding?: TenantBranding | null;
   isSingleBranch?: boolean;
   liveMapEnabled?: boolean;
+  quickDispatchActive?: boolean;
   data: DashboardData | null;
   loading: boolean;
   error: string | null;
@@ -43,6 +44,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   branding,
   isSingleBranch = false,
   liveMapEnabled = true,
+  quickDispatchActive = false,
   data,
   loading,
   error,
@@ -102,14 +104,20 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <div className="mt-5 pt-2 relative z-10">
             <button
               type="button"
-              onClick={() => onNavigate('create-dispatch-order')}
+              onClick={() =>
+                onNavigate(quickDispatchActive ? 'quick-order' : 'create-dispatch-order')
+              }
               className="w-full flex items-center justify-between px-4 py-3 rounded-lg bg-secondary text-on-secondary text-sm font-bold shadow-md active:scale-[0.98] transition-all group"
             >
               <span className="flex items-center gap-2">
                 <span className="w-6 h-6 rounded-md bg-on-secondary/15 flex items-center justify-center">
                   <Zap className="w-4 h-4" />
                 </span>
-                <span>إضافة شحنة جديدة ومستعجلة</span>
+                <span>
+                  {quickDispatchActive
+                    ? 'طلب سريع — أسهل من الورقة والقلم'
+                    : 'إضافة شحنة جديدة ومستعجلة'}
+                </span>
               </span>
               <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
             </button>

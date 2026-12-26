@@ -5,6 +5,7 @@ import { DashboardScreen } from './components/DashboardScreen';
 import { LiveFleetMapScreen } from './components/LiveFleetMapScreen';
 import { LiveTrackingScreen } from './components/LiveTrackingScreen';
 import { LoginScreen } from './components/LoginScreen';
+import { QuickOrderScreen } from './components/QuickOrderScreen';
 import { RegisterScreen } from './components/RegisterScreen';
 import { Shell } from './components/Shell';
 import { ShipmentsHubScreen } from './components/ShipmentsHubScreen';
@@ -247,11 +248,20 @@ export default function App() {
     tenantBranding?.liveMapEnabled ??
     (effectiveBranchMode === 'single' ? false : true);
 
+  // Strict gate: Quick Order + real-time dispatch ONLY for single_map + dispatch_enabled === true
+  const dispatchEnabled =
+    merchant.dispatchEnabled ?? tenantBranding?.dispatchEnabled ?? false;
+  const quickDispatchActive =
+    effectiveBranchMode === 'single_map' && dispatchEnabled === true;
+
   useEffect(() => {
     if (!liveMapEnabled && activeRoute === 'live-fleet-map') {
       setActiveRoute('merchant-dashboard');
     }
-  }, [liveMapEnabled, activeRoute]);
+    if (!quickDispatchActive && activeRoute === 'quick-order') {
+      setActiveRoute('merchant-dashboard');
+    }
+  }, [liveMapEnabled, quickDispatchActive, activeRoute]);
 
   useEffect(() => {
     if (isAuthenticatedView && getStoredToken()) {
@@ -260,7 +270,13 @@ export default function App() {
   }, [isAuthenticatedView, loadDashboardAndProfile]);
 
   const navigateTo = (route: RouteId) => {
-    const safeRoute = !liveMapEnabled && route === 'live-fleet-map' ? 'merchant-dashboard' : route;
+    let safeRoute: RouteId = route;
+    if (!liveMapEnabled && safeRoute === 'live-fleet-map') {
+      safeRoute = 'merchant-dashboard';
+    }
+    if (!quickDispatchActive && safeRoute === 'quick-order') {
+      safeRoute = 'create-dispatch-order';
+    }
     if (safeRoute !== 'shipment-live-tracking') {
       setPreviousRoute(activeRoute === 'shipment-live-tracking' ? previousRoute : activeRoute);
     }
@@ -402,6 +418,7 @@ export default function App() {
       brandingLoading={brandingLoading}
       isSingleBranch={isSingleBranch}
       liveMapEnabled={liveMapEnabled}
+      quickDispatchActive={quickDispatchActive}
       onRefresh={() => void loadDashboardAndProfile()}
       toastMessage={toastMessage}
     >
@@ -411,6 +428,7 @@ export default function App() {
           branding={tenantBranding}
           isSingleBranch={isSingleBranch}
           liveMapEnabled={liveMapEnabled}
+          quickDispatchActive={quickDispatchActive}
           data={dashboardData}
           loading={dashboardLoading}
           error={dashboardError}
@@ -434,6 +452,15 @@ export default function App() {
           onCopyAwb={handleCopyAwb}
           onTrackShipment={handleTrackShipment}
           onNavigate={navigateTo}
+          onShowToast={showToast}
+        />
+      )}
+
+      {activeRoute === 'quick-order' && quickDispatchActive && (
+        <QuickOrderScreen
+          currencySymbol={activeCurrency}
+          onOpenFullForm={() => navigateTo('create-dispatch-order')}
+          onOrdersSubmitted={() => void loadDashboardAndProfile()}
           onShowToast={showToast}
         />
       )}

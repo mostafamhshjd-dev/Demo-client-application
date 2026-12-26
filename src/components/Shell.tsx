@@ -25,6 +25,7 @@ interface ShellProps {
   brandingLoading?: boolean;
   isSingleBranch?: boolean;
   liveMapEnabled?: boolean;
+  quickDispatchActive?: boolean;
   onRefresh?: () => void;
   toastMessage: string | null;
   children: React.ReactNode;
@@ -50,6 +51,7 @@ export const Shell: React.FC<ShellProps> = ({
   brandingLoading = false,
   isSingleBranch = false,
   liveMapEnabled = true,
+  quickDispatchActive = false,
   onRefresh,
   toastMessage,
   children,
@@ -58,9 +60,16 @@ export const Shell: React.FC<ShellProps> = ({
   const hasBrandName = Boolean(branding?.name?.trim() || merchant?.companyName?.trim());
   const brandName = branding?.name?.trim() || merchant?.companyName?.trim() || '';
   const brandLogo = branding?.logoUrl || merchant?.companyLogoUrl || '';
-  const visibleNavItems = liveMapEnabled
-    ? NAV_ITEMS
-    : NAV_ITEMS.filter((item) => item.id !== 'live-fleet-map');
+  const visibleNavItems = NAV_ITEMS
+    .filter((item) => liveMapEnabled || item.id !== 'live-fleet-map')
+    .map((item) =>
+      quickDispatchActive && item.id === 'create-dispatch-order'
+        ? { ...item, id: 'quick-order' as RouteId, label: 'طلب سريع', Icon: Zap }
+        : item
+    );
+  const primaryCreateRoute: RouteId = quickDispatchActive
+    ? 'quick-order'
+    : 'create-dispatch-order';
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex flex-col lg:flex-row overflow-x-hidden">
@@ -100,8 +109,13 @@ export const Shell: React.FC<ShellProps> = ({
 
         <nav className="flex-1 p-4 space-y-1.5" aria-label="التنقل الرئيسي">
           {visibleNavItems.map((item) => {
-            const isActive = activeRoute === item.id;
-            const isCreate = item.id === 'create-dispatch-order';
+            const isActive =
+              activeRoute === item.id ||
+              (quickDispatchActive &&
+                item.id === 'quick-order' &&
+                activeRoute === 'create-dispatch-order');
+            const isCreate =
+              item.id === 'create-dispatch-order' || item.id === 'quick-order';
             const IconComponent = item.Icon;
             if (isCreate) {
               return (
@@ -115,7 +129,7 @@ export const Shell: React.FC<ShellProps> = ({
                       : 'bg-secondary/15 text-secondary hover:bg-secondary hover:text-on-secondary'
                   }`}
                 >
-                  <PlusSquare className="w-5 h-5 shrink-0" />
+                  <IconComponent className="w-5 h-5 shrink-0" />
                   <span>{item.label}</span>
                 </button>
               );
@@ -251,11 +265,11 @@ export const Shell: React.FC<ShellProps> = ({
             )}
             <button
               type="button"
-              onClick={() => onNavigate('create-dispatch-order')}
+              onClick={() => onNavigate(primaryCreateRoute)}
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-secondary text-on-secondary text-xs font-bold hover:opacity-95 transition-opacity whitespace-nowrap"
             >
               <Zap className="w-4 h-4" />
-              <span>إضافة شحنة سريعة</span>
+              <span>{quickDispatchActive ? 'طلب سريع' : 'إضافة شحنة سريعة'}</span>
             </button>
           </div>
         </div>
@@ -272,8 +286,13 @@ export const Shell: React.FC<ShellProps> = ({
       >
         <div className={`grid ${liveMapEnabled ? 'grid-cols-5' : 'grid-cols-4'} items-center h-16 px-1`}>
           {visibleNavItems.map((item) => {
-            const isActive = activeRoute === item.id;
-            const isCenterFab = item.id === 'create-dispatch-order';
+            const isActive =
+              activeRoute === item.id ||
+              (quickDispatchActive &&
+                item.id === 'quick-order' &&
+                activeRoute === 'create-dispatch-order');
+            const isCenterFab =
+              item.id === 'create-dispatch-order' || item.id === 'quick-order';
             const IconComponent = item.Icon;
 
             if (isCenterFab) {
@@ -291,7 +310,11 @@ export const Shell: React.FC<ShellProps> = ({
                         : 'bg-secondary text-on-secondary'
                     }`}
                   >
-                    <Plus className="w-6 h-6" />
+                    {quickDispatchActive ? (
+                      <Zap className="w-6 h-6" />
+                    ) : (
+                      <Plus className="w-6 h-6" />
+                    )}
                   </div>
                   <span className="text-[10px] font-bold text-secondary mt-0.5 whitespace-nowrap">
                     {item.label}
