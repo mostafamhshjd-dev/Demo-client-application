@@ -1,0 +1,244 @@
+import { getStoredTenantSlug } from '../services/api';
+import { TenantBranding } from '../types/logistics';
+
+/**
+ * Formats numbers cleanly without trailing `.00`, keeping decimals only when real.
+ * Example: 500 -> "500", 500.5 -> "500.5", 1250.25 -> "1,250.25"
+ */
+export function formatCleanNumber(value: number | string | undefined | null): string {
+  const n = typeof value === 'number' ? value : parseFloat(String(value ?? '0').replace(/,/g, ''));
+  if (Number.isNaN(n) || !Number.isFinite(n)) return '0';
+  const rounded = Math.round(n * 100) / 100;
+  const isInt = Math.abs(rounded - Math.round(rounded)) < 0.0001;
+  return rounded.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: isInt ? 0 : 2,
+  });
+}
+
+/**
+ * Formats numeric value cleanly without thousands separators or trailing `.00`.
+ */
+export function formatCleanRaw(value: number | string | undefined | null): string {
+  const n = typeof value === 'number' ? value : parseFloat(String(value ?? '0').replace(/,/g, ''));
+  if (Number.isNaN(n) || !Number.isFinite(n)) return '0';
+  const rounded = Math.round(n * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
+/**
+ * Normalizes Arabic-Indic digits to English digits and cleans whitespace/symbols.
+ */
+export function normalizePhoneDigits(raw: string): string {
+  const map: Record<string, string> = {
+    '٠': '0',
+    '١': '1',
+    '٢': '2',
+    '٣': '3',
+    '٤': '4',
+    '٥': '5',
+    '٦': '6',
+    '٧': '7',
+    '٨': '8',
+    '٩': '9',
+    '۰': '0',
+    '۱': '1',
+    '۲': '2',
+    '۳': '3',
+    '۴': '4',
+    '۵': '5',
+    '۶': '6',
+    '۷': '7',
+    '۸': '8',
+    '۹': '9',
+  };
+  return (raw || '')
+    .replace(/[٠-٩۰-۹]/g, (ch) => map[ch] ?? ch)
+    .replace(/[\s\-().]/g, '')
+    .trim();
+}
+
+/**
+ * Normalizes Egyptian local mobile numbers (01xxxxxxxxx -> 201xxxxxxxxx) for wa.me links.
+ */
+export function normalizeWhatsAppPhone(phone: string): string {
+  let digits = normalizePhoneDigits(phone).replace(/\D/g, '');
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+  if (digits.startsWith('01') && digits.length === 11) {
+    digits = `2${digits}`;
+  } else if (/^1[0125]\d{8}$/.test(digits)) {
+    digits = `20${digits}`;
+  }
+  return digits;
+}
+
+/**
+ * Joins street address and building/floor/apt detail cleanly without duplicating.
+ */
+export function mergeFullAddress(streetAddress: string, addressDetail: string): string {
+  const street = (streetAddress || '').trim();
+  const detail = (addressDetail || '').trim();
+  if (!street && !detail) return '';
+  if (!detail) return street;
+  if (!street) return detail;
+  if (street.includes(detail)) return street;
+  return `${street} — ${detail}`;
+}
+
+/**
+ * Builds dynamic app & tracking links based on the current runtime origin and tenant `?c=CODE`.
+ * Never hardcodes an external domain.
+ */
+export function buildTenantLinks(
+  tenantSlug?: string,
+  trackingNumber?: string
+): { appUrl: string; trackUrl: string } {
+  const cleanSlug = (tenantSlug || getStoredTenantSlug() || '').trim();
+  if (typeof window === 'undefined') {
+    const query = cleanSlug ? `?c=${encodeURIComponent(cleanSlug)}` : '';
+    return {
+      appUrl: `/${query}`,
+      trackUrl: trackingNumber
+        ? `/${query}${query ? '&' : '?'}track=${encodeURIComponent(trackingNumber)}`
+        : `/${query}`,
+    };
+  }
+
+  const origin = window.location.origin;
+  const rawBase = (import.meta.env.BASE_URL || './').trim();
+  let appBasePath = '/';
+
+  if (rawBase && rawBase !== './' && rawBase !== '.') {
+    appBasePath = rawBase.startsWith('/') ? rawBase : `/${rawBase}`;
+  } else {
+    const pathname = window.location.pathname || '/';
+    appBasePath = pathname.endsWith('/')
+      ? pathname
+      : pathname.replace(/\/[^/]*$/, '/') || '/';
+  }
+
+  if (!appBasePath.endsWith('/')) {
+    appBasePath = `${appBasePath}/`;
+  }
+
+  const appUrlObj = new URL(appBasePath, origin);
+  if (cleanSlug) {
+    appUrlObj.searchParams.set('c', cleanSlug);
+  }
+  const appUrl = appUrlObj.toString();
+
+  const trackUrlObj = new URL(appBasePath, origin);
+  if (cleanSlug) {
+    trackUrlObj.searchParams.set('c', cleanSlug);
+  }
+  if (trackingNumber && trackingNumber.trim()) {
+    trackUrlObj.searchParams.set('track', trackingNumber.trim());
+  }
+  const trackUrl = trackUrlObj.toString();
+
+  return { appUrl, trackUrl };
+}
+
+export interface CustomerWhatsAppParams {
+  phone: string;
+  trackingNumber: string;
+  customerName?: string;
+  contentDescription?: string;
+  paymentMethod?: 'cod' | 'prepaid';
+  codAmount?: number;
+  currencySymbol?: string;
+  branding?: TenantBranding | null;
+  companyName?: string;
+  tenantSlug?: string;
+}
+
+export function buildCustomerWhatsAppMessage(params: CustomerWhatsAppParams): string {
+  const brandName =
+    params.branding?.name?.trim() ||
+    params.companyName?.trim() ||
+    'شركة الشحن';
+  const resolvedSlug = params.tenantSlug || params.branding?.slug || getStoredTenantSlug();
+  const { appUrl, trackUrl } = buildTenantLinks(resolvedSlug, params.trackingNumber);
+  const currency = params.currencySymbol || params.branding?.currencySymbol || 'ج.م';
+
+  const isPrepaid =
+    params.paymentMethod === 'prepaid' ||
+    (typeof params.codAmount === 'number' && params.codAmount <= 0);
+  const amountLine = isPrepaid
+    ? 'مدفوع مسبقاً'
+    : `${formatCleanNumber(params.codAmount ?? 0)} ${currency}`;
+
+  const lines: string[] = [
+    `مرحباً${params.customerName?.trim() ? ` ${params.customerName.trim()}` : ''} 👋`,
+    `تم تسجيل طلبك عبر *${brandName}*`,
+    `رقم التتبع: ${params.trackingNumber}`,
+  ];
+
+  if (params.contentDescription?.trim()) {
+    lines.push(`محتوى الطلب: ${params.contentDescription.trim()}`);
+  }
+
+  lines.push(`المبلغ المطلوب عند الاستلام: ${amountLine}`);
+  lines.push('');
+  lines.push(`تتبع شحنتك مباشرة:`);
+  lines.push(trackUrl);
+  lines.push('');
+  lines.push(`لفتح أو تثبيت تطبيق ${brandName}:`);
+  lines.push(appUrl);
+
+  return lines.join('\n');
+}
+
+export function buildCustomerWhatsAppUrl(params: CustomerWhatsAppParams): string {
+  const normalizedPhone = normalizeWhatsAppPhone(params.phone);
+  const message = buildCustomerWhatsAppMessage(params);
+  const target = normalizedPhone ? `https://wa.me/${normalizedPhone}` : 'https://wa.me/';
+  return `${target}?text=${encodeURIComponent(message)}`;
+}
+
+export interface BatchWhatsAppSummaryParams {
+  ordersCount: number;
+  totalCod: number;
+  trackingNumbers: string[];
+  currencySymbol?: string;
+  branding?: TenantBranding | null;
+  companyName?: string;
+  tenantSlug?: string;
+  summaryText?: string;
+}
+
+export function buildBatchSummaryWhatsAppUrl(params: BatchWhatsAppSummaryParams): string {
+  const brandName =
+    params.branding?.name?.trim() ||
+    params.companyName?.trim() ||
+    'شركة الشحن';
+  const resolvedSlug = params.tenantSlug || params.branding?.slug || getStoredTenantSlug();
+  const { appUrl } = buildTenantLinks(resolvedSlug);
+  const currency = params.currencySymbol || params.branding?.currencySymbol || 'ج.م';
+
+  const lines: string[] = [
+    `ملخص دفعة طلبات — *${brandName}*`,
+    `عدد الطلبات: ${params.ordersCount}`,
+    `إجمالي التحصيل (COD): ${formatCleanNumber(params.totalCod)} ${currency}`,
+  ];
+
+  if (params.summaryText?.trim()) {
+    lines.push(params.summaryText.trim());
+  }
+
+  if (params.trackingNumbers.length > 0) {
+    lines.push('');
+    lines.push('أرقام التتبع:');
+    params.trackingNumbers.forEach((awb, idx) => {
+      lines.push(`${idx + 1}) ${awb}`);
+    });
+  }
+
+  lines.push('');
+  lines.push(`رابط تطبيق ${brandName}:`);
+  lines.push(appUrl);
+
+  return `https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`;
+}

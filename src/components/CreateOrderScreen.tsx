@@ -5,23 +5,30 @@ import {
   Banknote,
   CheckCircle2,
   ChevronDown,
+  Edit3,
   Eye,
   IdCard,
   Link2,
   LocateFixed,
   MapPin,
+  MessageCircle,
   Minus,
   Navigation,
-  Plus,
   Package,
+  Plus,
   Printer,
   RefreshCw,
   Search,
   Send,
+  Share2,
+  ShoppingCart,
   Smartphone,
+  Sparkles,
+  Trash2,
   Truck,
   UserCheck,
   Warehouse,
+  X,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSolarMapTheme } from '../hooks/useSolarMapTheme';
@@ -32,6 +39,8 @@ import {
   fetchMeta,
   geocodeSearch,
   getStoredCurrencySymbol,
+  lookupRecipientByPhone,
+  submitQuickOrderBatch,
 } from '../services/api';
 import {
   AreaOption,
@@ -39,6 +48,7 @@ import {
   GovernorateOption,
   IntakeType,
   PriceCalculation,
+  QuickOrderDraft,
   ServiceOption,
   TenantBranding,
 } from '../types/logistics';
@@ -47,8 +57,31 @@ import {
   reverseGeocodeEsri,
   smartCascadeGeocode,
 } from '../utils/esriGeocoder';
+import {
+  buildBatchSummaryWhatsAppUrl,
+  buildCustomerWhatsAppUrl,
+  formatCleanNumber,
+  mergeFullAddress,
+  normalizePhoneDigits,
+} from '../utils/formatters';
 import { attachEsriWithOsmFallback } from '../utils/leafletTiles';
 import { createPickerPinIcon } from '../utils/mapMarkers';
+import {
+  clearOrderDraft,
+  findLocalRecipient,
+  loadMultiOrderCart,
+  loadOrderDraft,
+  loadSmartChips,
+  loadSmartDefaults,
+  MultiOrderCartItem,
+  recordOrderSmartChips,
+  saveLocalRecipient,
+  saveMultiOrderCart,
+  saveOrderDraft,
+  saveSmartDefaults,
+  SmartChipsHistory,
+} from '../utils/orderStorage';
+import { BulkOrderFinalItem, BulkSmartPasteModal } from './BulkSmartPasteModal';
 import { WaybillPrintModal } from './WaybillPrintModal';
 
 interface CreateOrderScreenProps {
@@ -77,31 +110,67 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
   const [metaLoading, setMetaLoading] = useState(true);
   const [metaError, setMetaError] = useState<string | null>(null);
 
-  const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
-  const [governorateId, setGovernorateId] = useState('');
-  const [areaId, setAreaId] = useState('');
-  const [address, setAddress] = useState('');
-  const [intakeType, setIntakeType] = useState<IntakeType>('pickup');
-  const [serviceId, setServiceId] = useState('');
-  const [weight, setWeight] = useState(1);
-  const [pieces, setPieces] = useState(1);
-  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'prepaid'>('cod');
-  const [shipmentValue, setShipmentValue] = useState('250');
-  const [contentDescription, setContentDescription] = useState('');
-  const [allowExchange, setAllowExchange] = useState(false);
-  const [allowOpen, setAllowOpen] = useState(false);
-  const [notes, setNotes] = useState('');
+  const initialDefaults = useMemo(() => loadSmartDefaults(), []);
+  const initialDraft = useMemo(() => loadOrderDraft(), []);
+
+  const [customerName, setCustomerName] = useState(() => initialDraft?.customerName || '');
+  const [customerPhone, setCustomerPhone] = useState(() => initialDraft?.customerPhone || '');
+  const [governorateId, setGovernorateId] = useState(
+    () => initialDraft?.governorateId || initialDefaults.governorateId || ''
+  );
+  const [areaId, setAreaId] = useState(
+    () => initialDraft?.areaId || initialDefaults.areaId || ''
+  );
+  // Street / map-synced address (separate from building/floor/apt so map NEVER wipes details)
+  const [address, setAddress] = useState(() => initialDraft?.streetAddress || '');
+  const [addressDetail, setAddressDetail] = useState(() => initialDraft?.addressDetail || '');
+  const [intakeType, setIntakeType] = useState<IntakeType>(
+    () => initialDraft?.intakeType || initialDefaults.intakeType || 'pickup'
+  );
+  const [serviceId, setServiceId] = useState(() => initialDraft?.serviceId || '');
+  const [weight, setWeight] = useState<number>(
+    () => initialDraft?.weight ?? initialDefaults.weight ?? 1
+  );
+  const [pieces, setPieces] = useState<number>(() => initialDraft?.pieces ?? 1);
+  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'prepaid'>(
+    () => initialDraft?.paymentMethod || 'cod'
+  );
+  const [shipmentValue, setShipmentValue] = useState(() => initialDraft?.shipmentValue || '');
+  const [contentDescription, setContentDescription] = useState(
+    () => initialDraft?.contentDescription || ''
+  );
+  const [allowExchange, setAllowExchange] = useState(() => Boolean(initialDraft?.allowExchange));
+  const [allowOpen, setAllowOpen] = useState(
+    () => initialDraft?.allowOpen ?? Boolean(initialDefaults.allowOpen)
+  );
+  const [notes, setNotes] = useState(() => initialDraft?.notes || '');
 
   const [priceCalc, setPriceCalc] = useState<PriceCalculation | null>(null);
   const [priceLoading, setPriceLoading] = useState(false);
 
+  // Repeat Customer Lookup & Smart Chips State
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [repeatCustomerBadge, setRepeatCustomerBadge] = useState<string | null>(null);
+  const lastLookedUpPhoneRef = useRef<string>('');
+  const lookupSkipRef = useRef(false);
+  const phoneInputRef = useRef<HTMLInputElement | null>(null);
+  const [smartChips, setSmartChips] = useState<SmartChipsHistory>(() => loadSmartChips());
+
+  // Persistent Multi-Order Cart & Bulk Paste State
+  const [cartItems, setCartItems] = useState<MultiOrderCartItem[]>(() => loadMultiOrderCart());
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [isSendingCart, setIsSendingCart] = useState(false);
+
   // 3-Way Recipient Location Picker State
-  const [draftCoords, setDraftCoords] = useState<{ lat: number; lng: number }>(DEFAULT_CENTER);
-  const [hasMovedPin, setHasMovedPin] = useState(false);
-  const [confirmedCoords, setConfirmedCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [draftCoords, setDraftCoords] = useState<{ lat: number; lng: number }>(
+    () => initialDraft?.confirmedCoords || DEFAULT_CENTER
+  );
+  const [hasMovedPin, setHasMovedPin] = useState(() => Boolean(initialDraft?.confirmedCoords));
+  const [confirmedCoords, setConfirmedCoords] = useState<{ lat: number; lng: number } | null>(
+    () => initialDraft?.confirmedCoords || null
+  );
   const [gpsLoading, setGpsLoading] = useState(false);
-  const [mapsLinkInput, setMapsLinkInput] = useState('');
+  const [mapsLinkInput, setMapsLinkInput] = useState(() => initialDraft?.mapsLinkInput || '');
   const [mapsParseHint, setMapsParseHint] = useState<string | null>(null);
   const [geocodeQuery, setGeocodeQuery] = useState('');
   const [suggestions, setSuggestions] = useState<GeocodeSearchResult[]>([]);
@@ -123,9 +192,38 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
   const submitLockRef = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [createdResult, setCreatedResult] = useState<{
+  const [lastCreatedBanner, setLastCreatedBanner] = useState<{
     id: string;
     trackingNumber: string;
+    customerName: string;
+    customerPhone: string;
+    governorate: string;
+    area: string;
+    fullAddress: string;
+    contentDescription: string;
+    paymentMethod: 'cod' | 'prepaid';
+    codAmount: number;
+    shippingFee: number;
+    totalCod: number;
+    weight: number;
+    pieces: number;
+    allowExchange: boolean;
+    allowOpen: boolean;
+    notes: string;
+  } | null>(null);
+  const [batchResultBanner, setBatchResultBanner] = useState<{
+    totalOrders: number;
+    succeeded: Array<{
+      trackingNumber: string;
+      customerName: string;
+      customerPhone: string;
+      codAmount: number;
+      paymentMethod: 'cod' | 'prepaid';
+      contentDescription: string;
+    }>;
+    failed: Array<{ customerName: string; error: string }>;
+    totalCod: number;
+    summaryText?: string;
   } | null>(null);
   const [printModalOpen, setPrintModalOpen] = useState(false);
 
@@ -143,14 +241,44 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       if (meta.currencySymbol) {
         setMetaCurrency(meta.currencySymbol);
       }
-      if (meta.governorates.length > 0 && !governorateId) {
-        const firstGov = meta.governorates[0].id;
-        setGovernorateId(firstGov);
-        const firstArea = meta.areas.find((a) => a.governorateId === firstGov);
-        setAreaId(firstArea ? firstArea.id : '');
+      if (meta.governorates.length > 0) {
+        setGovernorateId((prev) => {
+          if (prev && meta.governorates.some((g) => g.id === prev)) {
+            setAreaId((prevArea) => {
+              if (
+                prevArea &&
+                meta.areas.some(
+                  (a) => a.id === prevArea && (!a.governorateId || a.governorateId === prev)
+                )
+              ) {
+                return prevArea;
+              }
+              const firstArea = meta.areas.find((a) => a.governorateId === prev);
+              return firstArea ? firstArea.id : '';
+            });
+            return prev;
+          }
+          const savedGov = initialDefaults.governorateId;
+          const validGov =
+            savedGov && meta.governorates.some((g) => g.id === savedGov)
+              ? savedGov
+              : meta.governorates[0].id;
+          const savedArea = initialDefaults.areaId;
+          const validArea =
+            savedArea &&
+            meta.areas.some(
+              (a) => a.id === savedArea && (!a.governorateId || a.governorateId === validGov)
+            )
+              ? savedArea
+              : meta.areas.find((a) => a.governorateId === validGov)?.id || '';
+          setAreaId(validArea);
+          return validGov;
+        });
       }
-      if (meta.services.length > 0 && !serviceId) {
-        setServiceId(meta.services[0].id);
+      if (meta.services.length > 0) {
+        setServiceId((prev) =>
+          prev && meta.services.some((s) => s.id === prev) ? prev : meta.services[0].id
+        );
       }
     } catch (err) {
       setMetaError(err instanceof ApiError ? err.message : 'تعذر تحميل المحافظات والمناطق');
@@ -162,6 +290,204 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
   useEffect(() => {
     void loadMeta();
   }, []);
+
+  // Persist multi-order cart in localStorage
+  useEffect(() => {
+    saveMultiOrderCart(cartItems);
+  }, [cartItems]);
+
+  // Auto-save current single-order draft in localStorage (cleared ONLY on successful submit)
+  useEffect(() => {
+    const hasMeaningfulInput =
+      customerName.trim().length > 0 ||
+      customerPhone.trim().length > 0 ||
+      address.trim().length > 0 ||
+      addressDetail.trim().length > 0 ||
+      shipmentValue.trim().length > 0 ||
+      contentDescription.trim().length > 0 ||
+      notes.trim().length > 0;
+    if (!hasMeaningfulInput) return;
+    saveOrderDraft({
+      customerName,
+      customerPhone,
+      governorateId,
+      areaId,
+      streetAddress: address,
+      addressDetail,
+      intakeType,
+      serviceId,
+      weight,
+      pieces,
+      paymentMethod,
+      shipmentValue,
+      contentDescription,
+      allowExchange,
+      allowOpen,
+      notes,
+      mapsLinkInput,
+      confirmedCoords,
+    });
+  }, [
+    customerName,
+    customerPhone,
+    governorateId,
+    areaId,
+    address,
+    addressDetail,
+    intakeType,
+    serviceId,
+    weight,
+    pieces,
+    paymentMethod,
+    shipmentValue,
+    contentDescription,
+    allowExchange,
+    allowOpen,
+    notes,
+    mapsLinkInput,
+    confirmedCoords,
+  ]);
+
+  // Non-blocking repeat customer lookup on phone entry (server API + localStorage fallback)
+  useEffect(() => {
+    if (lookupSkipRef.current) {
+      lookupSkipRef.current = false;
+      return;
+    }
+    const cleaned = normalizePhoneDigits(customerPhone).replace(/[^\d+]/g, '').trim();
+    if (cleaned.length < 9) {
+      setRepeatCustomerBadge(null);
+      if (cleaned.length < 6) {
+        lastLookedUpPhoneRef.current = '';
+      }
+      return;
+    }
+    if (cleaned === lastLookedUpPhoneRef.current) return;
+
+    const matchByName = <T extends { id: string; name: string }>(
+      list: T[],
+      targetName?: string
+    ): T | undefined => {
+      if (!targetName) return undefined;
+      const clean = (s: string) =>
+        s
+          .toLowerCase()
+          .replace(/[أإآ]/g, 'ا')
+          .replace(/ة/g, 'ه')
+          .replace(/ى/g, 'ي')
+          .replace(/\s+/g, ' ')
+          .trim();
+      const needle = clean(targetName);
+      if (!needle) return undefined;
+      return (
+        list.find((item) => clean(item.name) === needle) ||
+        list.find((item) => clean(item.name).includes(needle) || needle.includes(clean(item.name)))
+      );
+    };
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLookupLoading(true);
+      let applied = false;
+      try {
+        const res = await lookupRecipientByPhone(cleaned, controller.signal);
+        if (controller.signal.aborted) return;
+        lastLookedUpPhoneRef.current = cleaned;
+
+        if (res && res.found) {
+          applied = true;
+          if (res.name) setCustomerName(res.name);
+          const street = res.streetAddress || res.address;
+          if (street) setAddress(street);
+          if (res.addressDetail) {
+            setAddressDetail(res.addressDetail);
+          }
+          if (res.mapsUrl) setMapsLinkInput(res.mapsUrl);
+          if (
+            liveMapEnabled &&
+            typeof res.lat === 'number' &&
+            typeof res.lng === 'number' &&
+            res.lat !== 0 &&
+            res.lng !== 0
+          ) {
+            const pt = { lat: Number(res.lat.toFixed(6)), lng: Number(res.lng.toFixed(6)) };
+            setDraftCoords(pt);
+            setConfirmedCoords(pt);
+            setHasMovedPin(true);
+            if (mapInstanceRef.current) {
+              mapInstanceRef.current.flyTo([pt.lat, pt.lng], 15, { duration: 0.5 });
+            }
+          }
+          let resolvedGovId = res.governorateId;
+          if (!resolvedGovId && res.governorateName) {
+            resolvedGovId = matchByName(governorates, res.governorateName)?.id;
+          }
+          if (resolvedGovId && governorates.some((g) => g.id === resolvedGovId)) {
+            setGovernorateId(resolvedGovId);
+          }
+          let resolvedAreaId = res.areaId;
+          if (!resolvedAreaId && res.areaName) {
+            const pool = resolvedGovId
+              ? areas.filter((a) => !a.governorateId || a.governorateId === resolvedGovId)
+              : areas;
+            resolvedAreaId = matchByName(pool, res.areaName)?.id;
+          }
+          if (resolvedAreaId && areas.some((a) => a.id === resolvedAreaId)) {
+            setAreaId(resolvedAreaId);
+          }
+          setRepeatCustomerBadge('عميل متكرر — تم تحميل بياناته تلقائياً');
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        lastLookedUpPhoneRef.current = cleaned;
+      } finally {
+        if (!controller.signal.aborted) {
+          if (!applied) {
+            const localRec = findLocalRecipient(cleaned);
+            if (localRec) {
+              if (localRec.name) setCustomerName(localRec.name);
+              if (localRec.streetAddress) setAddress(localRec.streetAddress);
+              if (localRec.addressDetail) setAddressDetail(localRec.addressDetail);
+              if (localRec.mapsUrl) setMapsLinkInput(localRec.mapsUrl);
+              if (localRec.governorateId && governorates.some((g) => g.id === localRec.governorateId)) {
+                setGovernorateId(localRec.governorateId);
+              }
+              if (localRec.areaId && areas.some((a) => a.id === localRec.areaId)) {
+                setAreaId(localRec.areaId);
+              }
+              if (
+                liveMapEnabled &&
+                typeof localRec.lat === 'number' &&
+                typeof localRec.lng === 'number' &&
+                localRec.lat !== 0 &&
+                localRec.lng !== 0
+              ) {
+                const pt = {
+                  lat: Number(localRec.lat.toFixed(6)),
+                  lng: Number(localRec.lng.toFixed(6)),
+                };
+                setDraftCoords(pt);
+                setConfirmedCoords(pt);
+                setHasMovedPin(true);
+                if (mapInstanceRef.current) {
+                  mapInstanceRef.current.flyTo([pt.lat, pt.lng], 15, { duration: 0.5 });
+                }
+              }
+              setRepeatCustomerBadge('عميل متكرر — تم تحميل بياناته تلقائياً');
+            } else {
+              setRepeatCustomerBadge(null);
+            }
+          }
+          setLookupLoading(false);
+        }
+      }
+    }, 450);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [customerPhone, governorates, areas, liveMapEnabled]);
 
   // Strictly restrict areas to the selected governorate within the merchant's package
   const filteredAreas = useMemo(() => {
@@ -208,7 +534,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 
   // Initialize Leaflet Map for Recipient Location Picker only when liveMapEnabled is true
   useEffect(() => {
-    if (createdResult || !liveMapEnabled) {
+    if (!liveMapEnabled) {
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
@@ -253,7 +579,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       mapInstanceRef.current = null;
       markerRef.current = null;
     };
-  }, [createdResult, liveMapEnabled]);
+  }, [liveMapEnabled]);
 
   // Sync draggable pin on Leaflet map
   useEffect(() => {
@@ -306,7 +632,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
   // Automatically center Leaflet map on selected area (or governorate) coordinates,
   // falling back to smart geocoding if server metadata lacks lat/lng.
   useEffect(() => {
-    if (!liveMapEnabled || createdResult || !governorateId) return;
+    if (!liveMapEnabled || !governorateId) return;
     const regionKey = `${governorateId}:${areaId || ''}`;
     if (lastRegionKeyRef.current === regionKey) return;
 
@@ -394,7 +720,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         regionAbortRef.current = null;
       }
     };
-  }, [liveMapEnabled, governorateId, areaId, selectedArea, selectedGovernorate, createdResult, activeCurrency]);
+  }, [liveMapEnabled, governorateId, areaId, selectedArea, selectedGovernorate, activeCurrency]);
 
   // Scoped server-side geocode search restricted to selected governorate & area
   useEffect(() => {
@@ -632,13 +958,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     }
   };
 
-  const isSection1Ready =
-    customerName.trim().length > 1 &&
-    customerPhone.trim().length >= 8 &&
-    governorateId !== '' &&
-    address.trim().length > 3;
-
-  const numericCod = paymentMethod === 'cod' ? parseFloat(shipmentValue || '0') || 0 : 0;
+  const numericCod = paymentMethod === 'cod' ? parseFloat(normalizePhoneDigits(shipmentValue || '0')) || 0 : 0;
   const computedShippingFee = priceCalc ? priceCalc.shippingFee : 0;
   const computedNetAmount = priceCalc ? priceCalc.netAmount : numericCod;
   const computedTotalCod = priceCalc
@@ -647,65 +967,496 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
   const pricingError =
     priceCalc && priceCalc.found === false && priceCalc.error ? priceCalc.error : null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submitLockRef.current || isSubmitting) return;
+  const totalCartCod = useMemo(
+    () =>
+      cartItems.reduce(
+        (sum, item) => sum + (item.paymentMethod === 'prepaid' ? 0 : item.codAmount),
+        0
+      ),
+    [cartItems]
+  );
 
-    setSubmitError(null);
+  const areaNameById = useMemo(
+    () => new Map(areas.map((a) => [a.id, a.name])),
+    [areas]
+  );
+  const govNameById = useMemo(
+    () => new Map(governorates.map((g) => [g.id, g.name])),
+    [governorates]
+  );
 
+  const validAreaChips = useMemo(
+    () => smartChips.areas.filter((chip) => areas.some((a) => a.id === chip.value)).slice(0, 6),
+    [smartChips.areas, areas]
+  );
+
+  const resetCustomerFieldsKeepDefaults = () => {
+    setCustomerName('');
+    setCustomerPhone('');
+    setAddress('');
+    setAddressDetail('');
+    setContentDescription('');
+    setShipmentValue('');
+    setPaymentMethod('cod');
+    setAllowExchange(false);
+    setPieces(1);
+    setNotes('');
+    setConfirmedCoords(null);
+    setHasMovedPin(false);
+    setGeocodeQuery('');
+    setMapsLinkInput('');
+    setMapsParseHint(null);
+    setSearchHint(null);
+    setFallbackNotice(null);
+    setRepeatCustomerBadge(null);
+    lastLookedUpPhoneRef.current = '';
+    lastSuggestionLabelRef.current = '';
+    window.setTimeout(() => phoneInputRef.current?.focus(), 60);
+  };
+
+  const persistUsedDefaultsAndChips = (params: {
+    govId: string;
+    aId: string;
+    inType: IntakeType;
+    w: number;
+    open: boolean;
+    codAmt: number;
+    content: string;
+  }) => {
+    saveSmartDefaults({
+      governorateId: params.govId,
+      areaId: params.aId,
+      intakeType: params.inType,
+      weight: params.w,
+      allowOpen: params.open,
+    });
+    const nextChips = recordOrderSmartChips({
+      price: params.codAmt > 0 ? params.codAmt : undefined,
+      content: params.content,
+      areaId: params.aId,
+      areaName: areaNameById.get(params.aId),
+    });
+    setSmartChips(nextChips);
+  };
+
+  const buildCurrentOrderSnapshot = (): MultiOrderCartItem | null => {
     const trimmedReceiverName = customerName.trim();
-    const trimmedPhone = customerPhone.trim();
-    const trimmedAddress = address.trim();
+    const cleanedPhone = normalizePhoneDigits(customerPhone);
+    const fullMergedAddress = mergeFullAddress(address, addressDetail);
 
     if (!trimmedReceiverName) {
-      setSubmitError('يرجى إدخال اسم المستلم (receiver_name).');
-      return;
+      setSubmitError('يرجى إدخال اسم المستلم.');
+      return null;
+    }
+    if (cleanedPhone.length < 8) {
+      setSubmitError('يرجى إدخال رقم موبايل صحيح.');
+      phoneInputRef.current?.focus();
+      return null;
+    }
+    if (!governorateId) {
+      setSubmitError('يرجى اختيار المحافظة.');
+      return null;
+    }
+    if (fullMergedAddress.length < 3) {
+      setSubmitError('يرجى إدخال العنوان أو تفاصيل العمارة/الدور/الشقة.');
+      return null;
     }
 
-    if (!trimmedPhone || !governorateId || !trimmedAddress) {
-      setSubmitError('يرجى إكمال بيانات المستلم والمحافظة والعنوان التفصيلي');
-      return;
-    }
+    const selectedPin = liveMapEnabled
+      ? confirmedCoords ?? (hasMovedPin ? draftCoords : null)
+      : null;
 
+    setSubmitError(null);
+    return {
+      localId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      customerName: trimmedReceiverName,
+      customerPhone: cleanedPhone,
+      governorateId,
+      areaId,
+      streetAddress: address.trim(),
+      addressDetail: addressDetail.trim(),
+      intakeType,
+      serviceId: serviceId || undefined,
+      weight,
+      pieces,
+      paymentMethod,
+      codAmount: numericCod,
+      contentDescription: contentDescription.trim(),
+      allowExchange,
+      allowOpen,
+      notes: notes.trim(),
+      mapsUrl: mapsLinkInput.trim() || undefined,
+      lat: selectedPin ? Number(selectedPin.lat) : undefined,
+      lng: selectedPin ? Number(selectedPin.lng) : undefined,
+    };
+  };
+
+  const handleAddToCart = () => {
+    const item = buildCurrentOrderSnapshot();
+    if (!item) return;
+
+    setCartItems((prev) => [...prev, item]);
+    persistUsedDefaultsAndChips({
+      govId: item.governorateId,
+      aId: item.areaId,
+      inType: item.intakeType,
+      w: item.weight,
+      open: item.allowOpen,
+      codAmt: item.paymentMethod === 'cod' ? item.codAmount : 0,
+      content: item.contentDescription,
+    });
+    saveLocalRecipient({
+      phone: item.customerPhone,
+      name: item.customerName,
+      governorateId: item.governorateId,
+      areaId: item.areaId,
+      streetAddress: item.streetAddress,
+      addressDetail: item.addressDetail,
+      mapsUrl: item.mapsUrl,
+      lat: item.lat,
+      lng: item.lng,
+    });
+    clearOrderDraft();
+    resetCustomerFieldsKeepDefaults();
+    onShowToast(`تمت إضافة الطلب للسلة (${cartItems.length + 1} طلبات)`);
+  };
+
+  const handleEditCartItem = (item: MultiOrderCartItem) => {
+    lookupSkipRef.current = true;
+    lastLookedUpPhoneRef.current = item.customerPhone;
+    setCustomerName(item.customerName);
+    setCustomerPhone(item.customerPhone);
+    setGovernorateId(item.governorateId);
+    setAreaId(item.areaId);
+    setAddress(item.streetAddress);
+    setAddressDetail(item.addressDetail);
+    setIntakeType(item.intakeType);
+    if (item.serviceId) setServiceId(item.serviceId);
+    setWeight(item.weight);
+    setPieces(item.pieces);
+    setPaymentMethod(item.paymentMethod);
+    setShipmentValue(item.paymentMethod === 'prepaid' ? '0' : String(item.codAmount || ''));
+    setContentDescription(item.contentDescription);
+    setAllowExchange(item.allowExchange);
+    setAllowOpen(item.allowOpen);
+    setNotes(item.notes);
+    setMapsLinkInput(item.mapsUrl || '');
+    if (typeof item.lat === 'number' && typeof item.lng === 'number') {
+      const pt = { lat: item.lat, lng: item.lng };
+      setDraftCoords(pt);
+      setConfirmedCoords(pt);
+      setHasMovedPin(true);
+    }
+    setCartItems((prev) => prev.filter((x) => x.localId !== item.localId));
+    setSubmitError(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleRemoveCartItem = (localId: string) => {
+    setCartItems((prev) => prev.filter((x) => x.localId !== localId));
+  };
+
+  const executeBatchSubmission = async (itemsToSend: MultiOrderCartItem[]) => {
+    if (itemsToSend.length === 0 || isSendingCart || isSubmitting) return;
+    setIsSendingCart(true);
+    setSubmitError(null);
+    setBatchResultBanner(null);
+
+    const succeeded: Array<{
+      trackingNumber: string;
+      customerName: string;
+      customerPhone: string;
+      codAmount: number;
+      paymentMethod: 'cod' | 'prepaid';
+      contentDescription: string;
+    }> = [];
+    const failed: Array<{ customerName: string; error: string }> = [];
+    const failedIds = new Set<string>();
+    let summaryText: string | undefined;
+
+    try {
+      // If single_map mode with multiple orders, attempt server batch endpoint first to get batches_summary
+      if (branding?.branchMode === 'single_map' && itemsToSend.length > 1) {
+        try {
+          const quickDrafts: QuickOrderDraft[] = itemsToSend.map((it) => ({
+            localId: it.localId,
+            customerPhone: it.customerPhone,
+            customerName: it.customerName,
+            governorateId: it.governorateId,
+            areaId: it.areaId,
+            address: mergeFullAddress(it.streetAddress, it.addressDetail),
+            mapsUrl: it.mapsUrl,
+            lat: it.lat,
+            lng: it.lng,
+            contentDescription: it.contentDescription,
+            paymentMethod: it.paymentMethod,
+            codAmount: it.paymentMethod === 'prepaid' ? 0 : it.codAmount,
+            notes: it.notes,
+          }));
+          const batchRes = await submitQuickOrderBatch(quickDrafts);
+          summaryText = batchRes.batchesSummary?.message || batchRes.message;
+          itemsToSend.forEach((it, idx) => {
+            const awb = batchRes.trackingNumbers[idx] || '';
+            succeeded.push({
+              trackingNumber: awb || `#${idx + 1}`,
+              customerName: it.customerName,
+              customerPhone: it.customerPhone,
+              codAmount: it.paymentMethod === 'prepaid' ? 0 : it.codAmount,
+              paymentMethod: it.paymentMethod,
+              contentDescription: it.contentDescription,
+            });
+            saveLocalRecipient({
+              phone: it.customerPhone,
+              name: it.customerName,
+              governorateId: it.governorateId,
+              areaId: it.areaId,
+              streetAddress: it.streetAddress,
+              addressDetail: it.addressDetail,
+              mapsUrl: it.mapsUrl,
+              lat: it.lat,
+              lng: it.lng,
+            });
+            persistUsedDefaultsAndChips({
+              govId: it.governorateId,
+              aId: it.areaId,
+              inType: it.intakeType,
+              w: it.weight,
+              open: it.allowOpen,
+              codAmt: it.paymentMethod === 'cod' ? it.codAmount : 0,
+              content: it.contentDescription,
+            });
+          });
+          setCartItems([]);
+          const totalCod = succeeded.reduce((s, r) => s + r.codAmount, 0);
+          setBatchResultBanner({
+            totalOrders: itemsToSend.length,
+            succeeded,
+            failed: [],
+            totalCod,
+            summaryText,
+          });
+          onShowToast(`تم إرسال ${succeeded.length} طلبات بنجاح`);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        } catch {
+          // Fallback to sequential createShipment below
+        }
+      }
+
+      for (const item of itemsToSend) {
+        const mergedAddr = mergeFullAddress(item.streetAddress, item.addressDetail);
+        try {
+          const payload: Parameters<typeof createShipment>[0] = {
+            receiver_name: item.customerName,
+            customer_name: item.customerName,
+            receiver_phone: item.customerPhone,
+            customer_phone: item.customerPhone,
+            phone: item.customerPhone,
+            governorate_id: item.governorateId,
+            area_id: item.areaId || undefined,
+            receiver_address: mergedAddr,
+            address: mergedAddr,
+            intake_type: item.intakeType,
+            weight: item.weight,
+            pieces: item.pieces,
+            shipment_value: item.paymentMethod === 'prepaid' ? 0 : item.codAmount,
+            service_id: item.serviceId || undefined,
+            content_description: item.contentDescription || undefined,
+            allow_exchange: item.allowExchange ? 1 : 0,
+            allow_open: item.allowOpen ? 1 : 0,
+            notes: item.notes || undefined,
+          };
+          if (typeof item.lat === 'number' && typeof item.lng === 'number') {
+            payload.dest_lat = item.lat;
+            payload.dest_lng = item.lng;
+            payload.lat = item.lat;
+            payload.lng = item.lng;
+            payload.address_lat = item.lat;
+            payload.address_lng = item.lng;
+            payload.recipient_lat = item.lat;
+            payload.recipient_lng = item.lng;
+          }
+          const res = await createShipment(payload);
+          succeeded.push({
+            trackingNumber: res.trackingNumber,
+            customerName: item.customerName,
+            customerPhone: item.customerPhone,
+            codAmount: item.paymentMethod === 'prepaid' ? 0 : item.codAmount,
+            paymentMethod: item.paymentMethod,
+            contentDescription: item.contentDescription,
+          });
+          saveLocalRecipient({
+            phone: item.customerPhone,
+            name: item.customerName,
+            governorateId: item.governorateId,
+            areaId: item.areaId,
+            streetAddress: item.streetAddress,
+            addressDetail: item.addressDetail,
+            mapsUrl: item.mapsUrl,
+            lat: item.lat,
+            lng: item.lng,
+          });
+          persistUsedDefaultsAndChips({
+            govId: item.governorateId,
+            aId: item.areaId,
+            inType: item.intakeType,
+            w: item.weight,
+            open: item.allowOpen,
+            codAmt: item.paymentMethod === 'cod' ? item.codAmount : 0,
+            content: item.contentDescription,
+          });
+        } catch (err) {
+          failedIds.add(item.localId);
+          failed.push({
+            customerName: item.customerName,
+            error: err instanceof ApiError ? err.message : 'فشل الإرسال',
+          });
+        }
+      }
+
+      // Retain only failed items in cart so merchant never loses data
+      setCartItems((prev) =>
+        prev.filter((item) => {
+          const wasSentAttempt = itemsToSend.some((s) => s.localId === item.localId);
+          if (!wasSentAttempt) return true;
+          return failedIds.has(item.localId);
+        })
+      );
+
+      const totalCod = succeeded.reduce((s, r) => s + r.codAmount, 0);
+      setBatchResultBanner({
+        totalOrders: itemsToSend.length,
+        succeeded,
+        failed,
+        totalCod,
+        summaryText,
+      });
+
+      if (failed.length === 0) {
+        onShowToast(`تم إصدار جميع الأوردرات بنجاح (${succeeded.length})`);
+      } else {
+        onShowToast(`نجح ${succeeded.length} · تعذر ${failed.length} (محفوظة في السلة)`);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } finally {
+      setIsSendingCart(false);
+    }
+  };
+
+  const toCartItemsFromBulk = (bulkItems: BulkOrderFinalItem[]): MultiOrderCartItem[] =>
+    bulkItems.map((it) => ({
+      localId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      customerName: it.customerName,
+      customerPhone: normalizePhoneDigits(it.customerPhone),
+      governorateId: it.governorateId || governorateId || governorates[0]?.id || '',
+      areaId: it.areaId,
+      streetAddress: it.address,
+      addressDetail: '',
+      intakeType,
+      serviceId: serviceId || undefined,
+      weight,
+      pieces: 1,
+      paymentMethod: it.paymentMethod,
+      codAmount: it.codAmount,
+      contentDescription: it.contentDescription,
+      allowExchange: false,
+      allowOpen,
+      notes: it.notes,
+      mapsUrl: it.mapsUrl,
+      lat: it.lat,
+      lng: it.lng,
+    }));
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitLockRef.current || isSubmitting || isSendingCart) return;
+
+    const item = buildCurrentOrderSnapshot();
+    if (!item) return;
+
+    const fullMergedAddress = mergeFullAddress(item.streetAddress, item.addressDetail);
     submitLockRef.current = true;
     setIsSubmitting(true);
     try {
       const payload: Parameters<typeof createShipment>[0] = {
-        receiver_name: trimmedReceiverName,
-        customer_name: trimmedReceiverName,
-        customer_phone: trimmedPhone,
-        governorate_id: governorateId,
-        area_id: areaId || undefined,
-        address: trimmedAddress,
-        intake_type: intakeType,
-        weight,
-        pieces,
-        shipment_value: numericCod,
-        service_id: serviceId || undefined,
-        content_description: contentDescription.trim() || undefined,
-        allow_exchange: allowExchange ? 1 : 0,
-        allow_open: allowOpen ? 1 : 0,
-        notes: notes.trim() || undefined,
+        receiver_name: item.customerName,
+        customer_name: item.customerName,
+        receiver_phone: item.customerPhone,
+        customer_phone: item.customerPhone,
+        phone: item.customerPhone,
+        governorate_id: item.governorateId,
+        area_id: item.areaId || undefined,
+        receiver_address: fullMergedAddress,
+        address: fullMergedAddress,
+        intake_type: item.intakeType,
+        weight: item.weight,
+        pieces: item.pieces,
+        shipment_value: item.paymentMethod === 'prepaid' ? 0 : item.codAmount,
+        service_id: item.serviceId || undefined,
+        content_description: item.contentDescription || undefined,
+        allow_exchange: item.allowExchange ? 1 : 0,
+        allow_open: item.allowOpen ? 1 : 0,
+        notes: item.notes || undefined,
       };
 
-      const selectedPin = liveMapEnabled ? (confirmedCoords ?? (hasMovedPin ? draftCoords : null)) : null;
-      if (selectedPin) {
-        const destLat = Number(selectedPin.lat);
-        const destLng = Number(selectedPin.lng);
-        payload.dest_lat = destLat;
-        payload.dest_lng = destLng;
-        payload.lat = destLat;
-        payload.lng = destLng;
-        payload.address_lat = destLat;
-        payload.address_lng = destLng;
-        payload.recipient_lat = destLat;
-        payload.recipient_lng = destLng;
+      if (typeof item.lat === 'number' && typeof item.lng === 'number') {
+        payload.dest_lat = item.lat;
+        payload.dest_lng = item.lng;
+        payload.lat = item.lat;
+        payload.lng = item.lng;
+        payload.address_lat = item.lat;
+        payload.address_lng = item.lng;
+        payload.recipient_lat = item.lat;
+        payload.recipient_lng = item.lng;
       }
 
       const result = await createShipment(payload);
 
-      setCreatedResult({ id: result.id, trackingNumber: result.trackingNumber });
+      saveLocalRecipient({
+        phone: item.customerPhone,
+        name: item.customerName,
+        governorateId: item.governorateId,
+        areaId: item.areaId,
+        streetAddress: item.streetAddress,
+        addressDetail: item.addressDetail,
+        mapsUrl: item.mapsUrl,
+        lat: item.lat,
+        lng: item.lng,
+      });
+      persistUsedDefaultsAndChips({
+        govId: item.governorateId,
+        aId: item.areaId,
+        inType: item.intakeType,
+        w: item.weight,
+        open: item.allowOpen,
+        codAmt: item.paymentMethod === 'cod' ? item.codAmount : 0,
+        content: item.contentDescription,
+      });
+      clearOrderDraft();
+
+      setLastCreatedBanner({
+        id: result.id,
+        trackingNumber: result.trackingNumber,
+        customerName: item.customerName,
+        customerPhone: item.customerPhone,
+        governorate: govNameById.get(item.governorateId) || '',
+        area: areaNameById.get(item.areaId) || '',
+        fullAddress: fullMergedAddress,
+        contentDescription: item.contentDescription,
+        paymentMethod: item.paymentMethod,
+        codAmount: item.codAmount,
+        shippingFee: computedShippingFee,
+        totalCod: computedTotalCod,
+        weight: item.weight,
+        pieces: item.pieces,
+        allowExchange: item.allowExchange,
+        allowOpen: item.allowOpen,
+        notes: item.notes,
+      });
+
+      resetCustomerFieldsKeepDefaults();
       onShowToast(`تم إصدار الشحنة بنجاح: ${result.trackingNumber}`);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       setSubmitError(
         err instanceof ApiError ? err.message : 'تعذر إنشاء الشحنة، يرجى المحاولة مرة أخرى'
@@ -716,132 +1467,319 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     }
   };
 
-  if (createdResult) {
-    return (
-      <div className="max-w-lg mx-auto bg-surface-container rounded-2xl p-6 shadow-xl text-center space-y-4">
-        <div className="w-16 h-16 rounded-full bg-secondary/15 text-secondary flex items-center justify-center mx-auto">
-          <CheckCircle2 className="w-9 h-9" />
-        </div>
-        <h2 className="text-xl font-bold text-on-surface">تم إصدار بوليصة الشحن بنجاح</h2>
-        <p className="text-xs text-on-surface-variant">رقم التتبع المرجعي المسجل على الخادم:</p>
-        <div
-          className="py-3 px-4 rounded-xl bg-surface-container-lowest font-telemetry text-xl font-bold text-primary tracking-wider"
-          dir="ltr"
-        >
-          {createdResult.trackingNumber}
-        </div>
-        <div className="grid grid-cols-2 gap-3 pt-2">
-          <button
-            type="button"
-            onClick={() => setPrintModalOpen(true)}
-            className="py-3 px-4 rounded-xl bg-secondary text-on-secondary text-xs font-bold flex items-center justify-center gap-1.5"
-          >
-            <Printer className="w-4 h-4" />
-            <span>طباعة البوليصة</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onShipmentCreated(createdResult)}
-            className="py-3 px-4 rounded-xl bg-surface-container-high text-on-surface text-xs font-bold flex items-center justify-center gap-1.5"
-          >
-            <Eye className="w-4 h-4" />
-            <span>عرض التفاصيل</span>
-          </button>
-        </div>
-        {printModalOpen && (
-          <WaybillPrintModal
-            shipmentId={createdResult.id}
-            branding={branding}
-            isSingleBranch={isSingleBranch}
-            currencySymbol={activeCurrency}
-            fallbackShipment={{
-              id: createdResult.id,
-              trackingNumber: createdResult.trackingNumber,
-              customerName: customerName.trim(),
-              customerPhone: customerPhone.trim(),
-              governorate: selectedGovernorate?.name || '',
-              area: selectedArea?.name || '',
-              fullAddress: address.trim(),
-              paymentMethod,
-              shipmentValue: numericCod,
-              shippingFee: computedShippingFee,
-              totalAmount: computedTotalCod,
-              weight,
-              pieces,
-              contentDescription: contentDescription.trim() || undefined,
-              allowExchange,
-              allowOpen,
-              createdAt: new Date().toISOString(),
-              notes: notes.trim(),
-              currencySymbol: activeCurrency,
-            }}
-            onClose={() => setPrintModalOpen(false)}
-          />
-        )}
-        <button
-          type="button"
-          onClick={() => {
-            setCreatedResult(null);
-            setCustomerName('');
-            setCustomerPhone('');
-            setAddress('');
-            setContentDescription('');
-            setAllowExchange(false);
-            setAllowOpen(false);
-            setPieces(1);
-            setWeight(1);
-            setNotes('');
-            setConfirmedCoords(null);
-            setHasMovedPin(false);
-            setGeocodeQuery('');
-            setMapsLinkInput('');
-            setSearchHint(null);
-            lastRegionKeyRef.current = '';
-          }}
-          className="w-full py-2.5 text-xs text-primary font-semibold hover:underline"
-        >
-          إضافة شحنة جديدة أخرى
-        </button>
-      </div>
-    );
-  }
-
   return (
-    <div className="flex flex-col w-full text-right space-y-5 min-w-0">
-      {/* Progress & Stepper Bar */}
-      <div className="bg-surface-container rounded-xl p-4 shadow-md">
-        <div className="flex items-center justify-between mb-2.5 gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-6 h-6 rounded-full bg-secondary text-on-secondary flex items-center justify-center font-telemetry text-xs font-bold shrink-0">
-              {isSection1Ready ? '2' : '1'}
-            </span>
-            <span className="text-sm font-bold text-on-surface truncate">
-              {isSection1Ready ? 'مواصفات الطرد وتسوية الدفع' : 'بيانات المستلم وتوجيه الشحنة'}
+    <div className="flex flex-col w-full text-right space-y-4 min-w-0 pb-4">
+      {/* Sleek Single-Screen Header with Bulk Smart Paste & Cart Count */}
+      <div className="bg-surface-container rounded-xl p-3.5 shadow-md flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-secondary/15 text-secondary flex items-center justify-center shrink-0">
+            <Package className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-sm sm:text-base font-bold text-on-surface truncate">
+              إصدار شحنة سريعة (شاشة واحدة)
+            </h1>
+            <p className="text-[11px] text-on-surface-variant truncate">
+              يحفظ اختياراتك ومسودتك تلقائياً ويدعم دفعات 5–30 أوردر
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setBulkModalOpen(true)}
+            className="h-9 px-3 rounded-xl bg-primary/15 hover:bg-primary/25 text-primary text-xs font-bold flex items-center gap-1.5 transition-colors"
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span>لصق قائمة واتساب متعددة</span>
+          </button>
+
+          {cartItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                document.getElementById('multi-order-cart-panel')?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'center',
+                })
+              }
+              className="h-9 px-3 rounded-xl bg-secondary text-on-secondary text-xs font-bold flex items-center gap-1.5 shadow-sm"
+            >
+              <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
+              <span className="font-telemetry">{cartItems.length}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Rapid Success Banner for Single Order (form already cleared & ready for next order) */}
+      {lastCreatedBanner && (
+        <div className="bg-emerald-500/12 border border-emerald-500/35 rounded-2xl p-4 shadow-md space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-bold text-on-surface">
+                  تم إصدار البوليصة — جاهز للطلب التالي فوراً
+                </p>
+                <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs">
+                  <span className="font-telemetry font-bold text-secondary" dir="ltr">
+                    {lastCreatedBanner.trackingNumber}
+                  </span>
+                  <span className="text-on-surface-variant truncate">
+                    · {lastCreatedBanner.customerName}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLastCreatedBanner(null)}
+              aria-label="إغلاق التنبيه"
+              className="w-8 h-8 rounded-lg bg-surface-container-high text-on-surface-variant flex items-center justify-center shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={buildCustomerWhatsAppUrl({
+                phone: lastCreatedBanner.customerPhone,
+                trackingNumber: lastCreatedBanner.trackingNumber,
+                customerName: lastCreatedBanner.customerName,
+                contentDescription: lastCreatedBanner.contentDescription,
+                paymentMethod: lastCreatedBanner.paymentMethod,
+                codAmount: lastCreatedBanner.totalCod,
+                currencySymbol: activeCurrency,
+                branding,
+              })}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex-1 min-w-[160px] h-10 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+            >
+              <MessageCircle className="w-4 h-4 shrink-0" />
+              <span>ابعت للعميل واتساب</span>
+            </a>
+
+            <button
+              type="button"
+              onClick={() => setPrintModalOpen(true)}
+              className="h-10 px-3.5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-bold flex items-center justify-center gap-1.5"
+            >
+              <Printer className="w-4 h-4 text-secondary shrink-0" />
+              <span>طباعة البوليصة</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onShipmentCreated({
+                  id: lastCreatedBanner.id,
+                  trackingNumber: lastCreatedBanner.trackingNumber,
+                })
+              }
+              className="h-10 px-3.5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-bold flex items-center justify-center gap-1.5"
+            >
+              <Eye className="w-4 h-4 text-primary shrink-0" />
+              <span>عرض التفاصيل</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Submission Result Banner */}
+      {batchResultBanner && (
+        <div className="bg-surface-container rounded-2xl p-4 border border-secondary/35 shadow-md space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="space-y-0.5">
+              <p className="text-sm font-bold text-on-surface flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-secondary shrink-0" />
+                <span>
+                  نتيجة الدفعة: نجح {batchResultBanner.succeeded.length} من{' '}
+                  {batchResultBanner.totalOrders}
+                </span>
+              </p>
+              <p className="text-xs text-on-surface-variant font-telemetry">
+                إجمالي تحصيل الدفعة: {formatCleanNumber(batchResultBanner.totalCod)} {activeCurrency}
+              </p>
+              {batchResultBanner.summaryText && (
+                <p className="text-xs text-secondary font-semibold pt-0.5">
+                  {batchResultBanner.summaryText}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setBatchResultBanner(null)}
+              aria-label="إغلاق"
+              className="w-8 h-8 rounded-lg bg-surface-container-high text-on-surface-variant flex items-center justify-center shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {batchResultBanner.succeeded.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {batchResultBanner.succeeded.slice(0, 12).map((row) => (
+                <a
+                  key={row.trackingNumber}
+                  href={buildCustomerWhatsAppUrl({
+                    phone: row.customerPhone,
+                    trackingNumber: row.trackingNumber,
+                    customerName: row.customerName,
+                    contentDescription: row.contentDescription,
+                    paymentMethod: row.paymentMethod,
+                    codAmount: row.codAmount,
+                    currencySymbol: activeCurrency,
+                    branding,
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/30 text-emerald-400 text-[11px] font-bold"
+                >
+                  <MessageCircle className="w-3 h-3 shrink-0" />
+                  <span className="truncate max-w-[90px]">{row.customerName}</span>
+                  <span className="font-telemetry" dir="ltr">
+                    {row.trackingNumber}
+                  </span>
+                </a>
+              ))}
+            </div>
+          )}
+
+          {batchResultBanner.failed.length > 0 && (
+            <div className="rounded-xl bg-error-container/25 border border-error/25 p-2.5 space-y-1 text-xs text-error">
+              <p className="font-bold">أوردرات تعذر إرسالها (محفوظة في السلة):</p>
+              {batchResultBanner.failed.map((f, i) => (
+                <p key={i}>
+                  • {f.customerName}: {f.error}
+                </p>
+              ))}
+            </div>
+          )}
+
+          {batchResultBanner.succeeded.length > 0 && (
+            <a
+              href={buildBatchSummaryWhatsAppUrl({
+                ordersCount: batchResultBanner.succeeded.length,
+                totalCod: batchResultBanner.totalCod,
+                trackingNumbers: batchResultBanner.succeeded.map((s) => s.trackingNumber),
+                currencySymbol: activeCurrency,
+                branding,
+                summaryText: batchResultBanner.summaryText,
+              })}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+            >
+              <Share2 className="w-4 h-4 shrink-0" />
+              <span>مشاركة ملخص الدفعة</span>
+            </a>
+          )}
+        </div>
+      )}
+
+      {/* Persistent Multi-Order Cart Panel */}
+      {cartItems.length > 0 && (
+        <section
+          id="multi-order-cart-panel"
+          className="bg-surface-container rounded-2xl p-4 border border-secondary/30 shadow-md space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShoppingCart className="w-4 h-4 text-secondary shrink-0" />
+              <span className="text-sm font-bold text-on-surface">
+                سلة الأوردرات ({cartItems.length})
+              </span>
+            </div>
+            <span className="text-xs font-telemetry font-bold text-secondary">
+              إجمالي COD: {formatCleanNumber(totalCartCod)} {activeCurrency}
             </span>
           </div>
-          <span className="text-xs font-semibold text-secondary shrink-0">
-            {isSection1Ready ? 'جاهز للإصدار' : 'بيانات الوجهة'}
-          </span>
-        </div>
 
-        <div className="relative w-full h-1.5 bg-surface-container-high rounded-full overflow-hidden">
-          <div
-            className={`absolute right-0 top-0 h-full bg-gradient-to-l from-secondary to-primary rounded-full transition-all duration-300 ${
-              isSection1Ready ? 'w-full' : 'w-1/2'
-            }`}
-          />
-        </div>
-        <div className="flex justify-between items-center mt-2 px-0.5 text-[11px] gap-2">
-          <span className="text-on-surface font-medium truncate">1. جهة الاستلام والمحافظة</span>
-          <span
-            className={`truncate ${
-              isSection1Ready ? 'text-secondary font-medium' : 'text-on-surface-variant'
-            }`}
+          <div className="space-y-2 max-h-56 overflow-y-auto pl-0.5">
+            {cartItems.map((item, idx) => (
+              <div
+                key={item.localId}
+                className="rounded-xl bg-surface-container-lowest p-2.5 flex items-start justify-between gap-2 border border-outline-variant/15"
+              >
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-on-surface">
+                    <span className="font-telemetry text-secondary">#{idx + 1}</span>
+                    <span className="truncate">{item.customerName}</span>
+                    <span className="font-telemetry text-[11px] text-on-surface-variant" dir="ltr">
+                      {item.customerPhone}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-on-surface-variant truncate">
+                    {[
+                      govNameById.get(item.governorateId),
+                      areaNameById.get(item.areaId),
+                      mergeFullAddress(item.streetAddress, item.addressDetail),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="font-telemetry font-bold text-secondary">
+                      {item.paymentMethod === 'prepaid'
+                        ? 'مدفوع مسبقاً'
+                        : `${formatCleanNumber(item.codAmount)} ${activeCurrency}`}
+                    </span>
+                    {item.contentDescription && (
+                      <span className="text-on-surface-variant truncate">
+                        · {item.contentDescription}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleEditCartItem(item)}
+                    aria-label="تعديل الطلب"
+                    className="w-8 h-8 rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface-variant flex items-center justify-center"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveCartItem(item.localId)}
+                    aria-label="حذف الطلب"
+                    className="w-8 h-8 rounded-lg bg-error/10 hover:bg-error/20 text-error flex items-center justify-center"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            disabled={isSendingCart || isSubmitting}
+            onClick={() => void executeBatchSubmission(cartItems)}
+            className="w-full h-11 rounded-xl bg-secondary text-on-secondary text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md hover:opacity-95 disabled:opacity-60"
           >
-            2. الوزن والتحصيل وحساب التكلفة
-          </span>
-        </div>
-      </div>
+            {isSendingCart ? (
+              <>
+                <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+                <span>جاري إصدار الأوردرات...</span>
+              </>
+            ) : (
+              <>
+                <Send className="w-4 h-4 shrink-0" />
+                <span>إصدار جميع الأوردرات ({cartItems.length})</span>
+              </>
+            )}
+          </button>
+        </section>
+      )}
 
       {metaError && (
         <div className="bg-error-container/25 border border-error/20 rounded-xl p-4 flex items-center justify-between gap-3">
@@ -899,6 +1837,41 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             </div>
           </div>
 
+          {/* Phone Number First for Instant Repeat Customer Lookup */}
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold text-on-surface-variant flex items-center justify-between gap-1">
+              <span className="flex items-center gap-1">
+                <span>رقم الهاتف الجوال</span>
+                <span className="text-error font-bold">*</span>
+              </span>
+              {lookupLoading && (
+                <span className="text-[10px] text-primary flex items-center gap-1">
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  <span>جاري البحث...</span>
+                </span>
+              )}
+            </label>
+            <div className="relative flex items-center" dir="ltr">
+              <input
+                ref={phoneInputRef}
+                type="tel"
+                required
+                inputMode="numeric"
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                placeholder="01XXXXXXXXX"
+                className="w-full bg-surface-container-lowest text-on-surface font-telemetry text-base rounded-lg px-3 py-2.5 pr-10 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors tracking-wider text-left"
+              />
+              <Smartphone className="w-4 h-4 absolute right-3 text-on-surface-variant/50 pointer-events-none" />
+            </div>
+            {repeatCustomerBadge && (
+              <span className="inline-flex items-center gap-1.5 self-start px-2.5 py-1 rounded-lg bg-secondary/15 border border-secondary/30 text-secondary text-[11px] font-bold">
+                <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>{repeatCustomerBadge}</span>
+              </span>
+            )}
+          </div>
+
           {/* Recipient Full Name */}
           <div className="flex flex-col gap-1.5">
             <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1">
@@ -915,26 +1888,6 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                 className="w-full bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 pl-10 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors text-right"
               />
               <IdCard className="w-5 h-5 absolute left-3 text-on-surface-variant/60 pointer-events-none" />
-            </div>
-          </div>
-
-          {/* Phone Number */}
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1">
-              <span>رقم الهاتف الجوال</span>
-              <span className="text-error font-bold">*</span>
-            </label>
-            <div className="relative flex items-center" dir="ltr">
-              <input
-                type="tel"
-                required
-                inputMode="numeric"
-                value={customerPhone}
-                onChange={(e) => setCustomerPhone(e.target.value)}
-                placeholder="01XXXXXXXXX"
-                className="w-full bg-surface-container-lowest text-on-surface font-telemetry text-base rounded-lg px-3 py-2.5 pr-10 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors tracking-wider text-left"
-              />
-              <Smartphone className="w-4 h-4 absolute right-3 text-on-surface-variant/50 pointer-events-none" />
             </div>
           </div>
 
@@ -998,23 +1951,67 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             </div>
           </div>
 
-          {/* Detailed Street Address (Manual text NEVER overwritten unless empty) */}
+          {/* Smart Chips for Merchant's Most-Used Areas */}
+          {validAreaChips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] text-on-surface-variant">مناطق متكررة:</span>
+              {validAreaChips.map((chip) => {
+                const areaObj = areas.find((a) => a.id === chip.value);
+                const isSelected = areaId === chip.value;
+                return (
+                  <button
+                    key={chip.value}
+                    type="button"
+                    onClick={() => {
+                      if (areaObj?.governorateId) {
+                        setGovernorateId(areaObj.governorateId);
+                      }
+                      setAreaId(chip.value);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                      isSelected
+                        ? 'bg-secondary text-on-secondary'
+                        : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    {chip.label || areaObj?.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Street / Map-Synced Address (separate from building/floor/apt) */}
           <div className="flex flex-col gap-1.5">
             <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1">
-              <span>العنوان التفصيلي</span>
+              <span>عنوان الشارع / الموقع من الخريطة</span>
               <span className="text-error font-bold">*</span>
             </label>
             <div className="relative flex items-center">
               <input
                 type="text"
-                required
+                required={!addressDetail.trim()}
                 value={address}
                 onChange={(e) => handleAddressInputChange(e.target.value)}
-                placeholder="اسم الشارع، رقم العقار، الدور، علامة مميزة"
+                placeholder="اسم الشارع أو الموقع العام من الخريطة"
                 className="w-full bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 pl-10 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors text-right"
               />
               <MapPin className="w-5 h-5 absolute left-3 text-on-surface-variant/60 pointer-events-none" />
             </div>
+          </div>
+
+          {/* Building / Floor / Apt / Landmark — NEVER cleared or overwritten by map updates */}
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold text-on-surface-variant">
+              العمارة / الدور / الشقة / علامة مميزة
+            </label>
+            <input
+              type="text"
+              value={addressDetail}
+              onChange={(e) => setAddressDetail(e.target.value)}
+              placeholder="مثال: عمارة 12، الدور الرابع، شقة 8، بجوار صيدلية..."
+              className="w-full bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors text-right"
+            />
           </div>
 
           {/* 3-Way Recipient Location Box + Confirm Button (Hidden when live_map_enabled is false) */}
@@ -1366,7 +2363,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
               </div>
             </div>
 
-            {/* COD Amount Input */}
+            {/* COD Amount Input + Smart Price Chips */}
             <div
               className={`flex flex-col gap-1.5 transition-opacity duration-200 ${
                 paymentMethod === 'prepaid' ? 'opacity-40 pointer-events-none' : 'opacity-100'
@@ -1381,16 +2378,43 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                 </span>
                 <input
                   type="number"
-                  step="1"
+                  inputMode="decimal"
+                  step="any"
                   min="0"
+                  placeholder="0"
                   value={shipmentValue}
                   onChange={(e) => setShipmentValue(e.target.value)}
                   className="w-full bg-surface-container-lowest text-on-surface font-telemetry text-base font-bold rounded-lg pl-14 pr-3 py-2.5 outline-none focus:bg-surface-container-high transition-colors text-left"
                 />
               </div>
+              {smartChips.prices.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="text-[10px] text-on-surface-variant">أسعارك المعتادة:</span>
+                  {smartChips.prices.slice(0, 6).map((chip) => {
+                    const active = shipmentValue === chip.value;
+                    return (
+                      <button
+                        key={chip.value}
+                        type="button"
+                        onClick={() => {
+                          setPaymentMethod('cod');
+                          setShipmentValue(chip.value);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg font-telemetry text-[11px] font-bold transition-colors ${
+                          active
+                            ? 'bg-secondary text-on-secondary'
+                            : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface'
+                        }`}
+                      >
+                        {formatCleanNumber(chip.value)}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            {/* Content & Notes */}
+            {/* Content & Smart Description Chips */}
             <div className="flex flex-col gap-1.5">
               <label className="text-xs font-semibold text-on-surface-variant">محتوى الشحنة (اختياري)</label>
               <input
@@ -1400,6 +2424,21 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                 placeholder="مثال: ملابس، إلكترونيات، مستحضرات تجميل..."
                 className="w-full bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors text-right"
               />
+              {smartChips.contents.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="text-[10px] text-on-surface-variant">أوصاف متكررة:</span>
+                  {smartChips.contents.slice(0, 5).map((chip) => (
+                    <button
+                      key={chip.value}
+                      type="button"
+                      onClick={() => setContentDescription(chip.value)}
+                      className="px-2.5 py-1 rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface-variant hover:text-on-surface text-[11px] font-medium transition-colors"
+                    >
+                      {chip.value}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
@@ -1435,72 +2474,148 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             </div>
           </div>
 
-          {/* Operational Dispatch Summary (Shipping Cost, Merchant Net, Total COD) */}
-          <div className="bg-surface-container-high rounded-xl p-4 shadow-xl flex flex-col gap-3">
-            {pricingError && (
-              <div className="p-3 rounded-lg bg-error-container/30 text-error text-xs font-semibold">
-                {pricingError}
-              </div>
-            )}
-
-            {submitError && (
-              <div className="p-3 rounded-lg bg-error-container/30 text-error text-xs font-semibold">
-                {submitError}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pb-1">
-              <div className="bg-surface-container-low rounded-lg p-2.5 flex sm:flex-col items-center sm:items-start justify-between gap-1">
-                <span className="text-[11px] text-on-surface-variant">تكلفة الشحن</span>
-                <div className="flex items-baseline gap-1" dir="ltr">
-                  <span className="text-[11px] text-secondary font-semibold">{activeCurrency}</span>
-                  <span className="font-telemetry text-lg font-bold text-secondary">
-                    {priceLoading ? '...' : priceCalc ? computedShippingFee.toFixed(2) : '—'}
-                  </span>
+          {/* Error Feedback */}
+          {(pricingError || submitError) && (
+            <div className="space-y-2">
+              {pricingError && (
+                <div className="p-3 rounded-lg bg-error-container/30 text-error text-xs font-semibold">
+                  {pricingError}
                 </div>
+              )}
+              {submitError && (
+                <div className="p-3 rounded-lg bg-error-container/30 text-error text-xs font-semibold">
+                  {submitError}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Sticky Bottom Summary Bar: (تكلفة الشحن | صافي التاجر | إجمالي COD) + (+ أضف للسلة | إصدار الآن) */}
+        <div className="lg:col-span-12 sticky bottom-16 lg:bottom-0 z-30 -mx-1 px-1 pt-1">
+          <div className="bg-surface-container-high/95 backdrop-blur-md border border-outline-variant/25 rounded-2xl p-3 shadow-2xl space-y-2.5">
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="bg-surface-container-low rounded-xl py-1.5 px-2 min-w-0">
+                <span className="block text-[10px] text-on-surface-variant truncate">تكلفة الشحن</span>
+                <span className="font-telemetry text-xs sm:text-sm font-bold text-secondary whitespace-nowrap">
+                  {priceLoading
+                    ? '...'
+                    : priceCalc
+                    ? `${formatCleanNumber(computedShippingFee)} ${activeCurrency}`
+                    : '—'}
+                </span>
               </div>
 
-              <div className="bg-surface-container-low rounded-lg p-2.5 flex sm:flex-col items-center sm:items-start justify-between gap-1">
-                <span className="text-[11px] text-on-surface-variant">صافي التاجر</span>
-                <div className="flex items-baseline gap-1" dir="ltr">
-                  <span className="text-[11px] text-primary font-semibold">{activeCurrency}</span>
-                  <span className="font-telemetry text-lg font-bold text-primary">
-                    {priceLoading ? '...' : computedNetAmount.toFixed(2)}
-                  </span>
-                </div>
+              <div className="bg-surface-container-low rounded-xl py-1.5 px-2 min-w-0">
+                <span className="block text-[10px] text-on-surface-variant truncate">صافي التاجر</span>
+                <span className="font-telemetry text-xs sm:text-sm font-bold text-primary whitespace-nowrap">
+                  {priceLoading ? '...' : `${formatCleanNumber(computedNetAmount)} ${activeCurrency}`}
+                </span>
               </div>
 
-              <div className="bg-surface-container-low rounded-lg p-2.5 flex sm:flex-col items-center sm:items-start justify-between gap-1">
-                <span className="text-[11px] text-on-surface-variant">إجمالي COD</span>
-                <div className="flex items-baseline gap-1" dir="ltr">
-                  <span className="text-[11px] text-on-surface font-semibold">{activeCurrency}</span>
-                  <span className="font-telemetry text-lg font-bold text-on-surface">
-                    {priceLoading ? '...' : computedTotalCod.toFixed(2)}
-                  </span>
-                </div>
+              <div className="bg-surface-container-low rounded-xl py-1.5 px-2 min-w-0">
+                <span className="block text-[10px] text-on-surface-variant truncate">إجمالي COD</span>
+                <span className="font-telemetry text-xs sm:text-sm font-bold text-on-surface whitespace-nowrap">
+                  {priceLoading ? '...' : `${formatCleanNumber(computedTotalCod)} ${activeCurrency}`}
+                </span>
               </div>
             </div>
 
-            <button
-              type="submit"
-              disabled={isSubmitting || metaLoading}
-              className="w-full py-3.5 px-4 rounded-xl bg-secondary text-on-secondary text-sm font-bold flex items-center justify-center gap-2 shadow-md active:scale-[0.98] transition-all hover:bg-secondary-container disabled:opacity-65"
-            >
-              {isSubmitting ? (
-                <>
-                  <span className="w-4 h-4 rounded-full border-2 border-on-secondary border-t-transparent animate-spin" />
-                  <span>جاري إنشاء الشحنة على الخادم...</span>
-                </>
-              ) : (
-                <>
-                  <Send className="w-5 h-5" />
-                  <span>حفظ وإصدار بوليصة الشحن فوراً</span>
-                </>
-              )}
-            </button>
+            <div className="grid grid-cols-12 gap-2">
+              <button
+                type="button"
+                onClick={handleAddToCart}
+                disabled={isSubmitting || isSendingCart || metaLoading}
+                className="col-span-5 sm:col-span-4 h-11 px-3 rounded-xl bg-surface-container-lowest hover:bg-surface-container border border-outline-variant/30 text-on-surface text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+              >
+                <Plus className="w-4 h-4 text-primary shrink-0" />
+                <span className="truncate">
+                  أضف للسلة{cartItems.length > 0 ? ` (${cartItems.length})` : ''}
+                </span>
+              </button>
+
+              <button
+                type="submit"
+                disabled={isSubmitting || isSendingCart || metaLoading}
+                className="col-span-7 sm:col-span-8 h-11 px-4 rounded-xl bg-secondary text-on-secondary text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md active:scale-[0.98] transition-all hover:opacity-95 disabled:opacity-65"
+              >
+                {isSubmitting ? (
+                  <>
+                    <span className="w-4 h-4 rounded-full border-2 border-on-secondary border-t-transparent animate-spin shrink-0" />
+                    <span>جاري الإصدار...</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-4 h-4 shrink-0" />
+                    <span>إصدار الآن</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       </form>
+
+      {/* Bulk Smart Paste Modal */}
+      {bulkModalOpen && (
+        <BulkSmartPasteModal
+          governorates={governorates}
+          areas={areas}
+          defaultGovernorateId={governorateId}
+          defaultAreaId={areaId}
+          currencySymbol={activeCurrency}
+          onClose={() => setBulkModalOpen(false)}
+          onAddAllToCart={(bulkItems) => {
+            const mapped = toCartItemsFromBulk(bulkItems);
+            setCartItems((prev) => [...prev, ...mapped]);
+            setBulkModalOpen(false);
+            onShowToast(`تمت إضافة ${mapped.length} طلبات للسلة`);
+            window.setTimeout(() => {
+              document.getElementById('multi-order-cart-panel')?.scrollIntoView({
+                behavior: 'smooth',
+                block: 'center',
+              });
+            }, 80);
+          }}
+          onSubmitAllNow={(bulkItems) => {
+            const mapped = toCartItemsFromBulk(bulkItems);
+            setBulkModalOpen(false);
+            void executeBatchSubmission(mapped);
+          }}
+        />
+      )}
+
+      {/* Print Waybill Modal from Rapid Success Banner */}
+      {printModalOpen && lastCreatedBanner && (
+        <WaybillPrintModal
+          shipmentId={lastCreatedBanner.id}
+          branding={branding}
+          isSingleBranch={isSingleBranch}
+          currencySymbol={activeCurrency}
+          fallbackShipment={{
+            id: lastCreatedBanner.id,
+            trackingNumber: lastCreatedBanner.trackingNumber,
+            customerName: lastCreatedBanner.customerName,
+            customerPhone: lastCreatedBanner.customerPhone,
+            governorate: lastCreatedBanner.governorate,
+            area: lastCreatedBanner.area,
+            fullAddress: lastCreatedBanner.fullAddress,
+            paymentMethod: lastCreatedBanner.paymentMethod,
+            shipmentValue: lastCreatedBanner.codAmount,
+            shippingFee: lastCreatedBanner.shippingFee,
+            totalAmount: lastCreatedBanner.totalCod,
+            weight: lastCreatedBanner.weight,
+            pieces: lastCreatedBanner.pieces,
+            contentDescription: lastCreatedBanner.contentDescription || undefined,
+            allowExchange: lastCreatedBanner.allowExchange,
+            allowOpen: lastCreatedBanner.allowOpen,
+            createdAt: new Date().toISOString(),
+            notes: lastCreatedBanner.notes,
+            currencySymbol: activeCurrency,
+          }}
+          onClose={() => setPrintModalOpen(false)}
+        />
+      )}
     </div>
   );
 };

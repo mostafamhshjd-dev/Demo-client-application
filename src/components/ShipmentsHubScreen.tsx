@@ -6,6 +6,7 @@ import {
   Clock,
   Copy,
   Eye,
+  MessageCircle,
   Package,
   Phone,
   Printer,
@@ -27,6 +28,7 @@ import {
   getStoredCurrencySymbol,
 } from '../services/api';
 import { RouteId, Shipment, TenantBranding } from '../types/logistics';
+import { buildCustomerWhatsAppUrl, formatCleanNumber } from '../utils/formatters';
 import { WaybillPrintModal } from './WaybillPrintModal';
 
 interface ShipmentsHubScreenProps {
@@ -417,7 +419,7 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
                       <div className="flex flex-col items-end shrink-0">
                         <div className="flex items-baseline gap-1">
                           <span className="font-telemetry text-lg font-bold text-secondary">
-                            {s.totalAmount.toLocaleString('en-US')}
+                            {formatCleanNumber(s.totalAmount)}
                           </span>
                           <span className="text-[11px] text-on-surface-variant">
                             {s.currencySymbol || listCurrency}
@@ -442,22 +444,42 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
                   </div>
 
                   {/* Card Actions */}
-                  <div className="flex items-center justify-between gap-2 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3">
                     <button
                       type="button"
                       onClick={() => onTrackShipment(s)}
-                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-semibold transition-colors active:scale-95"
+                      className="flex-1 min-w-[110px] flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-semibold transition-colors active:scale-95"
                     >
-                      <Eye className="w-4 h-4 text-primary" />
+                      <Eye className="w-4 h-4 text-primary shrink-0" />
                       <span>التفاصيل والتتبع</span>
                     </button>
+                    <a
+                      href={buildCustomerWhatsAppUrl({
+                        phone: s.customerPhone || '',
+                        trackingNumber: s.trackingNumber,
+                        customerName: s.customerName,
+                        contentDescription: s.contentDescription,
+                        paymentMethod: s.paymentMethod,
+                        codAmount: s.totalAmount,
+                        currencySymbol: s.currencySymbol || listCurrency,
+                        branding,
+                        companyName: s.companyName,
+                      })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="ابعت للعميل واتساب"
+                      className="flex items-center justify-center gap-1 py-2.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors active:scale-95"
+                    >
+                      <MessageCircle className="w-4 h-4 shrink-0" />
+                      <span>واتساب</span>
+                    </a>
                     <button
                       type="button"
                       onClick={() => setPrintShipment(s)}
                       className="flex items-center justify-center gap-1 py-2.5 px-3 rounded-lg bg-secondary/15 hover:bg-secondary/25 text-secondary text-xs font-semibold transition-colors active:scale-95"
                     >
-                      <Printer className="w-4 h-4" />
-                      <span>طباعة البوليصة</span>
+                      <Printer className="w-4 h-4 shrink-0" />
+                      <span>طباعة</span>
                     </button>
                   </div>
                 </article>

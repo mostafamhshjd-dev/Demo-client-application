@@ -308,6 +308,8 @@ export interface RecipientLookupResult {
   areaId?: string;
   areaName?: string;
   address?: string;
+  streetAddress?: string;
+  addressDetail?: string;
   contentDescription?: string;
   notes?: string;
   mapsUrl?: string;

@@ -459,6 +459,7 @@ export default function App() {
       {activeRoute === 'quick-order' && quickDispatchActive && (
         <QuickOrderScreen
           currencySymbol={activeCurrency}
+          branding={tenantBranding}
           onOpenFullForm={() => navigateTo('create-dispatch-order')}
           onOrdersSubmitted={() => void loadDashboardAndProfile()}
           onShowToast={showToast}

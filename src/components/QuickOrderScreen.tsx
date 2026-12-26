@@ -6,15 +6,16 @@ import {
   Edit3,
   Link2,
   MapPin,
+  MessageCircle,
   Mic,
   MicOff,
   Package,
-  Phone,
   PhoneCall,
   Plus,
   RefreshCw,
   Route,
   Send,
+  Share2,
   Smartphone,
   Sparkles,
   Trash2,
@@ -41,12 +42,22 @@ import {
   DispatchBatchItem,
   GovernorateOption,
   QuickOrderDraft,
+  TenantBranding,
 } from '../types/logistics';
 import { parseCoordinatesFromInput } from '../utils/esriGeocoder';
+import {
+  buildBatchSummaryWhatsAppUrl,
+  buildCustomerWhatsAppUrl,
+  formatCleanNumber,
+  mergeFullAddress,
+} from '../utils/formatters';
+import { findLocalRecipient, saveLocalRecipient } from '../utils/orderStorage';
 import { normalizeDigits, parseWhatsAppOrderText } from '../utils/whatsappParser';
+import { BulkOrderFinalItem, BulkSmartPasteModal } from './BulkSmartPasteModal';
 
 interface QuickOrderScreenProps {
   currencySymbol?: string;
+  branding?: TenantBranding | null;
   onOpenFullForm: () => void;
   onOrdersSubmitted?: () => void;
   onShowToast: (msg: string) => void;
@@ -55,12 +66,51 @@ interface QuickOrderScreenProps {
 const QUICK_COD_PRESETS = [100, 150, 200, 300];
 const POLL_INTERVAL_MS = 9000;
 
+interface SubmittedOrderRef {
+  trackingNumber: string;
+  customerName: string;
+  customerPhone: string;
+  contentDescription: string;
+  paymentMethod: 'cod' | 'prepaid';
+  codAmount: number;
+}
+
 interface StoredActiveDispatch {
   batchIds: string[];
   batchesSummary: BatchSummaryInfo | null;
   batches: DispatchBatchItem[];
   trackingNumbers: string[];
+  submittedOrders?: SubmittedOrderRef[];
+  totalCod?: number;
   submittedAt: number;
+}
+
+function getQuickCartStorageKey(): string {
+  const slug = getStoredTenantSlug().trim().toLowerCase() || 'default';
+  return `webstack_quick_cart_${slug}`;
+}
+
+function loadQuickCart(): QuickOrderDraft[] {
+  try {
+    const raw = localStorage.getItem(getQuickCartStorageKey());
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as QuickOrderDraft[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveQuickCart(items: QuickOrderDraft[]): void {
+  try {
+    if (items.length === 0) {
+      localStorage.removeItem(getQuickCartStorageKey());
+      return;
+    }
+    localStorage.setItem(getQuickCartStorageKey(), JSON.stringify(items));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 function getDispatchStorageKey(): string {
@@ -152,6 +202,7 @@ function matchByName<T extends { id: string; name: string }>(
 
 export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   currencySymbol,
+  branding,
   onOpenFullForm,
   onOrdersSubmitted,
   onShowToast,
@@ -168,6 +219,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   const [governorateId, setGovernorateId] = useState('');
   const [areaId, setAreaId] = useState('');
   const [address, setAddress] = useState('');
+  const [addressDetail, setAddressDetail] = useState('');
   const [mapsUrl, setMapsUrl] = useState('');
   const [showMapsInput, setShowMapsInput] = useState(false);
   const [parsedCoords, setParsedCoords] = useState<{ lat: number; lng: number } | null>(null);
@@ -187,11 +239,16 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   const [pasteBoxOpen, setPasteBoxOpen] = useState(false);
   const [pasteRawText, setPasteRawText] = useState('');
   const [pasteSummary, setPasteSummary] = useState<string | null>(null);
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
 
-  // Batch Queue State
-  const [queuedOrders, setQueuedOrders] = useState<QuickOrderDraft[]>([]);
+  // Persistent Batch Queue State
+  const [queuedOrders, setQueuedOrders] = useState<QuickOrderDraft[]>(() => loadQuickCart());
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    saveQuickCart(queuedOrders);
+  }, [queuedOrders]);
 
   // Live Dispatch Tracking State
   const [activeDispatch, setActiveDispatch] = useState<StoredActiveDispatch | null>(() =>
@@ -267,63 +324,86 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setLookupLoading(true);
+      let applied = false;
       try {
         const res = await lookupRecipientByPhone(cleaned, controller.signal);
         if (controller.signal.aborted) return;
         lastLookedUpPhoneRef.current = cleaned;
 
-        if (!res || !res.found) {
-          setLookupMatchedInfo(null);
-          return;
-        }
+        if (res && res.found) {
+          applied = true;
+          if (res.name) setCustomerName(res.name);
+          const street = res.streetAddress || res.address;
+          if (street) setAddress(street);
+          if (res.addressDetail) setAddressDetail(res.addressDetail);
+          if (res.mapsUrl) {
+            setMapsUrl(res.mapsUrl);
+            setShowMapsInput(true);
+          }
+          if (typeof res.lat === 'number' && typeof res.lng === 'number') {
+            setParsedCoords({ lat: res.lat, lng: res.lng });
+          }
+          if (res.contentDescription) {
+            setContentDescription((prev) => (prev.trim() ? prev : res.contentDescription!));
+          }
+          if (res.notes) {
+            setNotes((prev) => (prev.trim() ? prev : res.notes!));
+          }
 
-        if (res.name) setCustomerName(res.name);
-        if (res.address) setAddress(res.address);
-        if (res.mapsUrl) {
-          setMapsUrl(res.mapsUrl);
-          setShowMapsInput(true);
-        }
-        if (typeof res.lat === 'number' && typeof res.lng === 'number') {
-          setParsedCoords({ lat: res.lat, lng: res.lng });
-        }
-        if (res.contentDescription) {
-          setContentDescription((prev) => (prev.trim() ? prev : res.contentDescription!));
-        }
-        if (res.notes) {
-          setNotes((prev) => (prev.trim() ? prev : res.notes!));
-        }
+          let resolvedGovId = res.governorateId;
+          if (!resolvedGovId && res.governorateName) {
+            resolvedGovId = matchByName(governorates, res.governorateName)?.id;
+          }
+          if (resolvedGovId && governorates.some((g) => g.id === resolvedGovId)) {
+            setGovernorateId(resolvedGovId);
+          }
 
-        let resolvedGovId = res.governorateId;
-        if (!resolvedGovId && res.governorateName) {
-          resolvedGovId = matchByName(governorates, res.governorateName)?.id;
-        }
-        if (resolvedGovId && governorates.some((g) => g.id === resolvedGovId)) {
-          setGovernorateId(resolvedGovId);
-        }
+          let resolvedAreaId = res.areaId;
+          if (!resolvedAreaId && res.areaName) {
+            const areaPool = resolvedGovId
+              ? areas.filter((a) => !a.governorateId || a.governorateId === resolvedGovId)
+              : areas;
+            resolvedAreaId = matchByName(areaPool, res.areaName)?.id;
+          }
+          if (resolvedAreaId && areas.some((a) => a.id === resolvedAreaId)) {
+            setAreaId(resolvedAreaId);
+          }
 
-        let resolvedAreaId = res.areaId;
-        if (!resolvedAreaId && res.areaName) {
-          const areaPool = resolvedGovId
-            ? areas.filter((a) => !a.governorateId || a.governorateId === resolvedGovId)
-            : areas;
-          resolvedAreaId = matchByName(areaPool, res.areaName)?.id;
+          setLookupMatchedInfo('عميل متكرر — تم تحميل بياناته تلقائياً');
+          onShowToast('عميل متكرر — تم تحميل بياناته تلقائياً');
         }
-        if (resolvedAreaId && areas.some((a) => a.id === resolvedAreaId)) {
-          setAreaId(resolvedAreaId);
-        }
-
-        const label =
-          res.ordersCount && res.ordersCount > 1
-            ? `عميل سابق (${res.ordersCount} طلبات) — تم ملء البيانات تلقائياً`
-            : 'عميل سابق — تم ملء البيانات تلقائياً';
-        setLookupMatchedInfo(label);
-        onShowToast('تم العثور على بيانات العميل وملء النموذج تلقائياً');
       } catch (err) {
-        if (!(err instanceof DOMException && err.name === 'AbortError')) {
-          setLookupMatchedInfo(null);
-        }
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        lastLookedUpPhoneRef.current = cleaned;
       } finally {
         if (!controller.signal.aborted) {
+          if (!applied) {
+            const localRec = findLocalRecipient(cleaned);
+            if (localRec) {
+              if (localRec.name) setCustomerName(localRec.name);
+              if (localRec.streetAddress) setAddress(localRec.streetAddress);
+              if (localRec.addressDetail) setAddressDetail(localRec.addressDetail);
+              if (localRec.mapsUrl) {
+                setMapsUrl(localRec.mapsUrl);
+                setShowMapsInput(true);
+              }
+              if (typeof localRec.lat === 'number' && typeof localRec.lng === 'number') {
+                setParsedCoords({ lat: localRec.lat, lng: localRec.lng });
+              }
+              if (
+                localRec.governorateId &&
+                governorates.some((g) => g.id === localRec.governorateId)
+              ) {
+                setGovernorateId(localRec.governorateId);
+              }
+              if (localRec.areaId && areas.some((a) => a.id === localRec.areaId)) {
+                setAreaId(localRec.areaId);
+              }
+              setLookupMatchedInfo('عميل متكرر — تم تحميل بياناته تلقائياً');
+            } else {
+              setLookupMatchedInfo(null);
+            }
+          }
           setLookupLoading(false);
         }
       }
@@ -417,6 +497,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     setCustomerPhone('');
     setCustomerName('');
     setAddress('');
+    setAddressDetail('');
     setMapsUrl('');
     setShowMapsInput(false);
     setParsedCoords(null);
@@ -441,12 +522,13 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     customerPhone.trim().length > 0 ||
     customerName.trim().length > 0 ||
     address.trim().length > 0 ||
+    addressDetail.trim().length > 0 ||
     contentDescription.trim().length > 0;
 
   const buildValidatedDraft = (): QuickOrderDraft | null => {
     const cleanPhone = normalizeDigits(customerPhone).replace(/[^\d+]/g, '').trim();
     const cleanName = customerName.trim();
-    const cleanAddress = address.trim();
+    const cleanAddress = mergeFullAddress(address, addressDetail);
 
     if (cleanPhone.length < 8) {
       setFormError('أدخل رقم موبايل العميل بشكل صحيح');
@@ -492,9 +574,20 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   const handleAddAnotherOrder = () => {
     const draft = buildValidatedDraft();
     if (!draft) return;
+    saveLocalRecipient({
+      phone: draft.customerPhone,
+      name: draft.customerName,
+      governorateId: draft.governorateId,
+      areaId: draft.areaId,
+      streetAddress: address.trim(),
+      addressDetail: addressDetail.trim(),
+      mapsUrl: draft.mapsUrl,
+      lat: draft.lat,
+      lng: draft.lng,
+    });
     setQueuedOrders((prev) => [...prev, draft]);
     resetDraftForm(true);
-    onShowToast(`تمت إضافة الطلب للدفعة (${queuedOrders.length + 1} طلبات)`);
+    onShowToast(`تمت إضافة الطلب للسلة (${queuedOrders.length + 1} طلبات)`);
   };
 
   const handleEditQueuedOrder = (order: QuickOrderDraft) => {
@@ -554,6 +647,8 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
             batchesSummary: statusRes.batchesSummary ?? prev?.batchesSummary ?? null,
             batches: statusRes.batches.length > 0 ? statusRes.batches : prev?.batches || [],
             trackingNumbers: prev?.trackingNumbers || [],
+            submittedOrders: prev?.submittedOrders,
+            totalCod: prev?.totalCod,
             submittedAt: prev?.submittedAt || Date.now(),
           };
           saveStoredDispatch(next);
@@ -611,23 +706,37 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     };
   }, [hasOfferingBatch, activeDispatch?.batchIds.join(','), refreshBatchStatus]);
 
-  const handleSubmitBatch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submitting) return;
-
-    let ordersToSend = [...queuedOrders];
-    if (hasAnyDraftInput || ordersToSend.length === 0) {
-      const draft = buildValidatedDraft();
-      if (!draft) return;
-      ordersToSend = [...ordersToSend, draft];
-    }
-
+  const sendOrdersBatch = async (ordersToSend: QuickOrderDraft[], clearQueue = true) => {
+    if (ordersToSend.length === 0 || submitting) return;
     setSubmitting(true);
     setFormError(null);
     setStatusError(null);
 
     try {
       const res = await submitQuickOrderBatch(ordersToSend);
+      const submittedOrders: SubmittedOrderRef[] = ordersToSend.map((order, idx) => ({
+        trackingNumber: res.trackingNumbers[idx] || '',
+        customerName: order.customerName,
+        customerPhone: order.customerPhone,
+        contentDescription: order.contentDescription,
+        paymentMethod: order.paymentMethod,
+        codAmount: order.paymentMethod === 'prepaid' ? 0 : order.codAmount,
+      }));
+      const totalCod = submittedOrders.reduce((s, r) => s + r.codAmount, 0);
+
+      ordersToSend.forEach((order) => {
+        saveLocalRecipient({
+          phone: order.customerPhone,
+          name: order.customerName,
+          governorateId: order.governorateId,
+          areaId: order.areaId,
+          streetAddress: order.address,
+          mapsUrl: order.mapsUrl,
+          lat: order.lat,
+          lng: order.lng,
+        });
+      });
+
       const nextDispatch: StoredActiveDispatch = {
         batchIds: res.batchIds,
         batchesSummary:
@@ -647,13 +756,17 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
                 },
               ],
         trackingNumbers: res.trackingNumbers,
+        submittedOrders,
+        totalCod,
         submittedAt: Date.now(),
       };
 
       setActiveDispatch(nextDispatch);
       saveStoredDispatch(nextDispatch);
-      setQueuedOrders([]);
-      resetDraftForm(true);
+      if (clearQueue) {
+        setQueuedOrders([]);
+        resetDraftForm(true);
+      }
       onOrdersSubmitted?.();
       onShowToast(res.message);
 
@@ -667,6 +780,37 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const toQuickDraftsFromBulk = (bulkItems: BulkOrderFinalItem[]): QuickOrderDraft[] =>
+    bulkItems.map((it) => ({
+      localId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      customerPhone: it.customerPhone,
+      customerName: it.customerName,
+      governorateId: it.governorateId || governorateId || governorates[0]?.id || '',
+      areaId: it.areaId,
+      address: it.address,
+      mapsUrl: it.mapsUrl,
+      lat: it.lat,
+      lng: it.lng,
+      contentDescription: it.contentDescription,
+      paymentMethod: it.paymentMethod,
+      codAmount: it.codAmount,
+      notes: it.notes,
+    }));
+
+  const handleSubmitBatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+
+    let ordersToSend = [...queuedOrders];
+    if (hasAnyDraftInput || ordersToSend.length === 0) {
+      const draft = buildValidatedDraft();
+      if (!draft) return;
+      ordersToSend = [...ordersToSend, draft];
+    }
+
+    await sendOrdersBatch(ordersToSend, true);
   };
 
   const handleDismissDispatch = () => {
@@ -866,6 +1010,59 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
               );
             })}
           </div>
+
+          {/* WhatsApp Customer Links & Batch Summary Share */}
+          {activeDispatch.submittedOrders && activeDispatch.submittedOrders.length > 0 && (
+            <div className="space-y-2 pt-1 border-t border-outline-variant/15">
+              <div className="flex flex-wrap gap-1.5">
+                {activeDispatch.submittedOrders.slice(0, 10).map((ord, i) => (
+                  <a
+                    key={`${ord.trackingNumber}-${i}`}
+                    href={buildCustomerWhatsAppUrl({
+                      phone: ord.customerPhone,
+                      trackingNumber: ord.trackingNumber,
+                      customerName: ord.customerName,
+                      contentDescription: ord.contentDescription,
+                      paymentMethod: ord.paymentMethod,
+                      codAmount: ord.codAmount,
+                      currencySymbol: activeCurrency,
+                      branding,
+                    })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/30 text-emerald-400 text-[11px] font-bold"
+                  >
+                    <MessageCircle className="w-3 h-3 shrink-0" />
+                    <span className="truncate max-w-[90px]">{ord.customerName}</span>
+                    {ord.trackingNumber && (
+                      <span className="font-telemetry" dir="ltr">
+                        {ord.trackingNumber}
+                      </span>
+                    )}
+                  </a>
+                ))}
+              </div>
+              <a
+                href={buildBatchSummaryWhatsAppUrl({
+                  ordersCount: activeDispatch.submittedOrders.length,
+                  totalCod: activeDispatch.totalCod ?? 0,
+                  trackingNumbers: activeDispatch.trackingNumbers.filter(Boolean),
+                  currencySymbol: activeCurrency,
+                  branding,
+                  summaryText: buildSummaryText(
+                    activeDispatch.batchesSummary,
+                    activeDispatch.batches
+                  ),
+                })}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+              >
+                <Share2 className="w-4 h-4 shrink-0" />
+                <span>مشاركة ملخص الدفعة</span>
+              </a>
+            </div>
+          )}
         </section>
       )}
 
@@ -889,10 +1086,19 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
           <button
             type="button"
             onClick={() => void handleSmartPasteClick()}
-            className="flex-1 min-w-[200px] h-11 px-4 rounded-xl bg-primary text-on-primary text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm hover:opacity-95 active:scale-[0.99] transition-all"
+            className="flex-1 min-w-[160px] h-11 px-3.5 rounded-xl bg-primary text-on-primary text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm hover:opacity-95 active:scale-[0.99] transition-all"
           >
             <ClipboardPaste className="w-4 h-4 shrink-0" />
             <span>لصق ذكي من واتساب</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setBulkModalOpen(true)}
+            className="h-11 px-3.5 rounded-xl bg-primary/15 hover:bg-primary/25 text-primary text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shrink-0"
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span>لصق قائمة متعددة</span>
           </button>
 
           <button
@@ -1081,10 +1287,10 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
           <div className="flex items-center gap-2">
             <input
               type="text"
-              required={queuedOrders.length === 0 || hasAnyDraftInput}
+              required={(queuedOrders.length === 0 || hasAnyDraftInput) && !addressDetail.trim()}
               value={address}
               onChange={(e) => setAddress(e.target.value)}
-              placeholder="الشارع، العمارة، الدور، الشقة، علامة مميزة..."
+              placeholder="عنوان الشارع / المنطقة..."
               className="flex-1 min-w-0 h-11 bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-right"
             />
             {voice.supported && (
@@ -1109,6 +1315,19 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
                 )}
               </button>
             )}
+          </div>
+
+          <div className="flex flex-col gap-1 pt-0.5">
+            <label className="text-[11px] font-semibold text-on-surface-variant">
+              العمارة / الدور / الشقة / علامة مميزة
+            </label>
+            <input
+              type="text"
+              value={addressDetail}
+              onChange={(e) => setAddressDetail(e.target.value)}
+              placeholder="مثال: عمارة 5، الدور 3، شقة 7، بجوار..."
+              className="w-full h-10 bg-surface-container-lowest text-on-surface text-xs rounded-xl px-3 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-right"
+            />
           </div>
 
           {showMapsInput && (
@@ -1270,7 +1489,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
                 الطلبات الجاهزة في هذه الدفعة ({formatArabicOrdersCount(queuedOrders.length)})
               </span>
               <span className="text-xs font-telemetry font-bold text-secondary">
-                إجمالي التحصيل: {totalQueuedCod.toLocaleString('en-US')} {activeCurrency}
+                إجمالي التحصيل: {formatCleanNumber(totalQueuedCod)} {activeCurrency}
               </span>
             </div>
 
@@ -1297,7 +1516,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
                       <span className="font-telemetry font-bold text-secondary">
                         {order.paymentMethod === 'prepaid'
                           ? 'مدفوع مسبقاً'
-                          : `${order.codAmount.toLocaleString('en-US')} ${activeCurrency}`}
+                          : `${formatCleanNumber(order.codAmount)} ${activeCurrency}`}
                       </span>
                       {order.contentDescription && (
                         <span className="text-on-surface-variant truncate">
@@ -1366,6 +1585,28 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
           </button>
         </div>
       </form>
+
+      {bulkModalOpen && (
+        <BulkSmartPasteModal
+          governorates={governorates}
+          areas={areas}
+          defaultGovernorateId={governorateId}
+          defaultAreaId={areaId}
+          currencySymbol={activeCurrency}
+          onClose={() => setBulkModalOpen(false)}
+          onAddAllToCart={(bulkItems) => {
+            const drafts = toQuickDraftsFromBulk(bulkItems);
+            setQueuedOrders((prev) => [...prev, ...drafts]);
+            setBulkModalOpen(false);
+            onShowToast(`تمت إضافة ${drafts.length} طلبات للسلة`);
+          }}
+          onSubmitAllNow={(bulkItems) => {
+            const drafts = toQuickDraftsFromBulk(bulkItems);
+            setBulkModalOpen(false);
+            void sendOrdersBatch(drafts, false);
+          }}
+        />
+      )}
     </div>
   );
 };

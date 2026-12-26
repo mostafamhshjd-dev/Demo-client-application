@@ -46,6 +46,7 @@ import {
   TenantBranding,
   TrackResponse,
 } from '../types/logistics';
+import { buildCustomerWhatsAppMessage, buildCustomerWhatsAppUrl, formatCleanNumber } from '../utils/formatters';
 import { attachEsriWithOsmFallback } from '../utils/leafletTiles';
 import { createShipmentPinIcon, getShipmentPinVisual } from '../utils/mapMarkers';
 import { formatTelHref, formatWhatsAppHref } from '../utils/phone';
@@ -369,13 +370,22 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
 
   const handleShare = () => {
     if (!shipment) return;
-    const shareText = `مرحباً ${shipment.customerName}، رقم بوليصة شحنتك هو ${shipment.trackingNumber}.`;
+    const shareText = buildCustomerWhatsAppMessage({
+      phone: shipment.customerPhone || '',
+      trackingNumber: shipment.trackingNumber,
+      customerName: shipment.customerName,
+      contentDescription: shipment.contentDescription,
+      paymentMethod: shipment.paymentMethod,
+      codAmount: shipment.totalAmount,
+      currencySymbol: activeCurrency,
+      branding: activeBranding,
+      companyName: shipment.companyName,
+    });
     if (navigator.share) {
       navigator
         .share({
           title: `تتبع شحنتك - ${shipment.trackingNumber}`,
           text: shareText,
-          url: window.location.href,
         })
         .catch(() => {
           navigator.clipboard?.writeText(shareText).catch(() => {});
@@ -958,20 +968,20 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                     <div className="flex items-center justify-between text-on-surface-variant">
                       <span>قيمة الشحنة:</span>
                       <span className="font-telemetry font-semibold text-on-surface">
-                        {shipment.shipmentValue.toLocaleString('en-US')} {activeCurrency}
+                        {formatCleanNumber(shipment.shipmentValue)} {activeCurrency}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-on-surface-variant">
                       <span>رسوم الشحن:</span>
                       <span className="font-telemetry font-semibold text-on-surface">
-                        {shipment.shippingFee.toLocaleString('en-US')} {activeCurrency}
+                        {formatCleanNumber(shipment.shippingFee)} {activeCurrency}
                       </span>
                     </div>
                     <div className="h-[1px] bg-surface-container-highest my-0.5" />
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-on-surface">الإجمالي المطلوب تحصيله:</span>
                       <span className="font-telemetry text-base text-secondary font-bold">
-                        {shipment.totalAmount.toLocaleString('en-US')} {activeCurrency}
+                        {formatCleanNumber(shipment.totalAmount)} {activeCurrency}
                       </span>
                     </div>
                   </div>
@@ -979,14 +989,36 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
 
                 {/* Bottom Action Triggers */}
                 <div className="flex flex-col gap-2.5 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleShare}
-                    className="w-full flex items-center justify-center gap-2 py-3.5 rounded-xl bg-primary hover:bg-primary-fixed-dim text-on-primary text-sm font-bold transition-all shadow-lg active:scale-[0.99]"
-                  >
-                    <Send className="w-5 h-5" />
-                    <span>مشاركة بيانات التتبع مع العميل</span>
-                  </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <a
+                      href={buildCustomerWhatsAppUrl({
+                        phone: shipment.customerPhone || '',
+                        trackingNumber: shipment.trackingNumber,
+                        customerName: shipment.customerName,
+                        contentDescription: shipment.contentDescription,
+                        paymentMethod: shipment.paymentMethod,
+                        codAmount: shipment.totalAmount,
+                        currencySymbol: activeCurrency,
+                        branding: activeBranding,
+                        companyName: shipment.companyName,
+                      })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition-all shadow-lg active:scale-[0.99]"
+                    >
+                      <MessageCircle className="w-5 h-5 shrink-0" />
+                      <span>ابعت للعميل واتساب</span>
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={handleShare}
+                      className="w-full flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl bg-primary hover:bg-primary-fixed-dim text-on-primary text-sm font-bold transition-all shadow-lg active:scale-[0.99]"
+                    >
+                      <Send className="w-5 h-5 shrink-0" />
+                      <span>مشاركة بيانات التتبع مع العميل</span>
+                    </button>
+                  </div>
 
                   {canCancel && (
                     <button

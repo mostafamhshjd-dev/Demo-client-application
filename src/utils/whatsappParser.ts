@@ -449,3 +449,93 @@ export function parseWhatsAppOrderText(
 
   return result;
 }
+
+export interface BulkParsedOrder extends ParsedWhatsAppOrder {
+  localId: string;
+  rawBlock: string;
+  missingPhone: boolean;
+  missingAddress: boolean;
+}
+
+/**
+ * Splits a pasted WhatsApp message list (one line per order, numbered list,
+ * `---` dividers, or blank-line separated blocks) and parses each entry locally.
+ */
+export function parseBulkWhatsAppOrders(
+  rawText: string,
+  governorates: GovernorateOption[] = [],
+  areas: AreaOption[] = []
+): BulkParsedOrder[] {
+  const normalized = normalizeDigits(rawText || '').replace(/\r/g, '\n').trim();
+  if (!normalized) return [];
+
+  let blocks: string[] = [];
+
+  // Strategy 1: Explicit divider lines (---, ===, ***)
+  if (/^\s*[-=*_]{3,}\s*$/m.test(normalized)) {
+    blocks = normalized
+      .split(/^\s*[-=*_]{3,}\s*$/m)
+      .map((b) => b.trim())
+      .filter(Boolean);
+  }
+  // Strategy 2: Blank-line separated multi-line messages
+  else if (/\n\s*\n/.test(normalized)) {
+    blocks = normalized
+      .split(/\n\s*\n+/)
+      .map((b) => b.trim())
+      .filter(Boolean);
+  }
+  // Strategy 3: Numbered blocks ("1)", "1.", "أوردر 1")
+  else if (normalized.split('\n').filter((l) => /^\s*(?:\d+[).\-:]|(?:اوردر|أوردر|طلب)\s*\d+)/i.test(l)).length >= 2) {
+    const parts: string[] = [];
+    let current: string[] = [];
+    for (const line of normalized.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      if (/^(?:\d+[).\-:]|(?:اوردر|أوردر|طلب)\s*\d+)/i.test(trimmed) && current.length > 0) {
+        parts.push(current.join('\n'));
+        current = [trimmed.replace(/^(?:\d+[).\-:]\s*|(?:اوردر|أوردر|طلب)\s*\d+\s*[:\-]?\s*)/i, '')];
+      } else {
+        current.push(
+          current.length === 0
+            ? trimmed.replace(/^(?:\d+[).\-:]\s*|(?:اوردر|أوردر|طلب)\s*\d+\s*[:\-]?\s*)/i, '')
+            : trimmed
+        );
+      }
+    }
+    if (current.length > 0) parts.push(current.join('\n'));
+    blocks = parts.map((b) => b.trim()).filter(Boolean);
+  }
+  // Strategy 4: Multiple phone numbers across lines -> treat each line containing a phone (or single-line list) as an order
+  else {
+    const lines = normalized
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const phoneLineCount = lines.filter((l) => /(?:0?1[0125]\d{8}|0?5\d{8}|\d{10,13})/.test(l.replace(/[\s-]/g, ''))).length;
+
+    if (lines.length >= 2 && phoneLineCount >= 2) {
+      blocks = lines;
+    } else {
+      blocks = [normalized];
+    }
+  }
+
+  return blocks
+    .map((block, idx) => {
+      const cleanedBlock = block
+        .replace(/^\s*(?:\d+[).\-:]|(?:اوردر|أوردر|طلب)\s*\d+\s*[:\-]?)\s*/i, '')
+        .trim();
+      const parsed = parseWhatsAppOrderText(cleanedBlock, governorates, areas);
+      const cleanPhone = (parsed.phone || '').replace(/\D/g, '');
+      return {
+        ...parsed,
+        localId: `bulk-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        rawBlock: cleanedBlock,
+        missingPhone: cleanPhone.length < 8,
+        missingAddress: !parsed.address || parsed.address.trim().length < 3,
+      };
+    })
+    .filter((entry) => entry.rawBlock.length > 0);
+}
+

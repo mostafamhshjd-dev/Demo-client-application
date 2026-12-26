@@ -1951,10 +1951,13 @@ let createShipmentInFlight = false;
 export async function createShipment(payload: {
   receiver_name?: string;
   customer_name?: string;
+  receiver_phone?: string;
   customer_phone: string;
+  phone?: string;
   governorate_id: string;
   area_id?: string;
   address: string;
+  receiver_address?: string;
   intake_type: IntakeType;
   weight: number;
   pieces: number;
@@ -1981,13 +1984,18 @@ export async function createShipment(payload: {
     throw new ApiError('جاري إرسال طلب إنشاء الشحنة بالفعل، يرجى الانتظار...', 429);
   }
 
+  const trimmedPhone = payload.customer_phone.trim();
+  const trimmedAddress = payload.address.trim();
   const trimmedContent = payload.content_description?.trim();
   const body: Record<string, unknown> = {
     ...payload,
     receiver_name: receiverName,
     customer_name: receiverName,
-    customer_phone: payload.customer_phone.trim(),
-    address: payload.address.trim(),
+    receiver_phone: trimmedPhone,
+    customer_phone: trimmedPhone,
+    phone: trimmedPhone,
+    receiver_address: trimmedAddress,
+    address: trimmedAddress,
     pieces: payload.pieces,
     quantity: payload.pieces,
   };
@@ -2541,7 +2549,16 @@ export async function lookupRecipientByPhone(
   phone: string,
   signal?: AbortSignal
 ): Promise<RecipientLookupResult | null> {
-  const cleanPhone = phone.replace(/[^\d+]/g, '').trim();
+  const arabicMap: Record<string, string> = {
+    '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4',
+    '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9',
+    '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4',
+    '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9',
+  };
+  const cleanPhone = phone
+    .replace(/[٠-٩۰-۹]/g, (ch) => arabicMap[ch] ?? ch)
+    .replace(/[^\d+]/g, '')
+    .trim();
   if (cleanPhone.length < 8) return null;
 
   const tenantSlug = getStoredTenantSlug();
@@ -2568,16 +2585,29 @@ export async function lookupRecipientByPhone(
     recipientObj.full_name
   );
   const address = nonEmptyStr(
+    recipientObj.receiver_address,
     recipientObj.address,
     recipientObj.full_address,
     recipientObj.street_address
+  );
+  const streetAddress = nonEmptyStr(
+    recipientObj.street_address,
+    recipientObj.map_address,
+    recipientObj.street
+  );
+  const addressDetail = nonEmptyStr(
+    recipientObj.address_detail,
+    recipientObj.address_details,
+    recipientObj.building_details,
+    recipientObj.apartment,
+    recipientObj.landmark
   );
   const governorateId = nonEmptyStr(recipientObj.governorate_id, recipientObj.gov_id);
   const governorateName = nonEmptyStr(recipientObj.governorate_name, recipientObj.governorate);
   const areaId = nonEmptyStr(recipientObj.area_id, recipientObj.region_id);
   const areaName = nonEmptyStr(recipientObj.area_name, recipientObj.area);
 
-  const hasData = Boolean(name || address || governorateId || areaId);
+  const hasData = Boolean(name || address || streetAddress || governorateId || areaId);
   if (explicitFound === false || !hasData) {
     return { found: false };
   }
@@ -2591,12 +2621,19 @@ export async function lookupRecipientByPhone(
   return {
     found: true,
     name,
-    phone: nonEmptyStr(recipientObj.phone, recipientObj.customer_phone, cleanPhone),
+    phone: nonEmptyStr(
+      recipientObj.receiver_phone,
+      recipientObj.phone,
+      recipientObj.customer_phone,
+      cleanPhone
+    ),
     governorateId,
     governorateName,
     areaId,
     areaName,
     address,
+    streetAddress,
+    addressDetail,
     contentDescription: nonEmptyStr(
       recipientObj.content_description,
       recipientObj.contents,
@@ -2633,10 +2670,12 @@ export async function submitQuickOrderBatch(
     const item: Record<string, unknown> = {
       receiver_name: cleanName,
       customer_name: cleanName,
+      receiver_phone: cleanPhone,
       customer_phone: cleanPhone,
       phone: cleanPhone,
       governorate_id: order.governorateId || undefined,
       area_id: order.areaId || undefined,
+      receiver_address: cleanAddress,
       address: cleanAddress,
       intake_type: 'pickup',
       weight: 1,
