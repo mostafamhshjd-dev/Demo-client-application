@@ -262,3 +262,75 @@ export function buildBatchSummaryWhatsAppUrl(params: BatchWhatsAppSummaryParams)
 
   return `https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`;
 }
+
+/**
+ * Formats shipment status labels for the merchant UI.
+ * Only transforms labels in `single_map` delivery mode; preserves exact labels for `single` and `multi`.
+ */
+export function formatMerchantStatusLabel(params: {
+  isSingleMap: boolean;
+  statusKey?: string;
+  statusLabel?: string;
+  statusId?: number;
+  hasCourier?: boolean;
+}): string {
+  const raw = (params.statusLabel || '').trim();
+  if (!params.isSingleMap) {
+    return raw;
+  }
+
+  const lower = raw.toLowerCase();
+  const key = params.statusKey || '';
+
+  if (key === 'returned' || key === 'cancelled') {
+    return raw || (key === 'returned' ? 'مرتجع' : 'ملغي');
+  }
+
+  if (key === 'delivered' || lower.includes('تم التسليم') || lower.includes('delivered')) {
+    return 'تم التسليم';
+  }
+
+  if (
+    lower.includes('في طريقه إليك') ||
+    lower.includes('في طريقه اليك') ||
+    lower.includes('في طريقه للاستلام') ||
+    lower.includes('قبل المندوب') ||
+    lower.includes('تم التعيين') ||
+    lower.includes('assigned')
+  ) {
+    return 'المندوب في طريقه إليك';
+  }
+
+  if (
+    key === 'in_transit' ||
+    lower.includes('تم الاستلام') ||
+    lower.includes('في طريقه للعميل') ||
+    lower.includes('قيد التوصيل') ||
+    lower.includes('خروج للتوصيل') ||
+    lower.includes('مع المندوب') ||
+    lower.includes('transit') ||
+    lower.includes('picked')
+  ) {
+    return 'تم الاستلام — في طريقه للعميل';
+  }
+
+  if (
+    key === 'warehouse' ||
+    params.statusId === 1 ||
+    lower.includes('مخزن') ||
+    lower.includes('بيك') ||
+    lower.includes('جديد') ||
+    lower.includes('بانتظار') ||
+    lower.includes('جاري البحث') ||
+    lower.includes('offering') ||
+    lower.includes('pending') ||
+    lower.includes('warehouse')
+  ) {
+    return params.hasCourier
+      ? 'المندوب في طريقه إليك'
+      : 'بانتظار مندوب (جاري البحث عن الأقرب)';
+  }
+
+  return raw;
+}
+

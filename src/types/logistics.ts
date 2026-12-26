@@ -332,6 +332,7 @@ export interface QuickOrderDraft {
   paymentMethod: 'cod' | 'prepaid';
   codAmount: number;
   notes: string;
+  isDraft?: boolean;
 }
 
 export interface BatchSummaryInfo {

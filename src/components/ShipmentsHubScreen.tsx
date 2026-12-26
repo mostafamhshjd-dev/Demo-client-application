@@ -27,14 +27,19 @@ import {
   fetchShipments,
   getStoredCurrencySymbol,
 } from '../services/api';
-import { RouteId, Shipment, TenantBranding } from '../types/logistics';
-import { buildCustomerWhatsAppUrl, formatCleanNumber } from '../utils/formatters';
+import { BranchMode, RouteId, Shipment, TenantBranding } from '../types/logistics';
+import {
+  buildCustomerWhatsAppUrl,
+  formatCleanNumber,
+  formatMerchantStatusLabel,
+} from '../utils/formatters';
 import { WaybillPrintModal } from './WaybillPrintModal';
 
 interface ShipmentsHubScreenProps {
   initialScope?: 'active' | 'returns' | 'all';
   branding?: TenantBranding | null;
   isSingleBranch?: boolean;
+  branchMode?: BranchMode;
   liveMapEnabled?: boolean;
   onCopyAwb: (awb: string) => void;
   onTrackShipment: (shipment: Shipment) => void;
@@ -55,12 +60,22 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
   initialScope = 'active',
   branding,
   isSingleBranch = false,
+  branchMode,
   liveMapEnabled = true,
   onCopyAwb,
   onTrackShipment,
   onNavigate,
   onShowToast,
 }) => {
+  const isSingleMap = (branchMode ?? branding?.branchMode) === 'single_map';
+  const statusChips = isSingleMap
+    ? STATUS_CHIPS.map((chip) => {
+        if (chip.id === '1') return { ...chip, label: 'بانتظار مندوب' };
+        if (chip.id === '2') return { ...chip, label: 'في طريقه للعميل' };
+        if (chip.id === '4') return { ...chip, label: 'تم التسليم' };
+        return chip;
+      })
+    : STATUS_CHIPS;
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [activeTab, setActiveTab] = useState<'active' | 'returns'>(
@@ -224,7 +239,7 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
 
       {/* Horizontal Scrollable Interactive Filter Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
-        {STATUS_CHIPS.map((chip) => {
+        {statusChips.map((chip) => {
           const isSelected = statusId === chip.statusId;
           return (
             <button
@@ -382,7 +397,13 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
                             : 'text-primary'
                         }
                       >
-                        {s.statusLabel}
+                        {formatMerchantStatusLabel({
+                          isSingleMap,
+                          statusKey: s.statusKey,
+                          statusLabel: s.statusLabel,
+                          statusId: s.statusId,
+                          hasCourier: Boolean(s.courierName),
+                        })}
                       </span>
                     </div>
 

@@ -251,6 +251,7 @@ export interface MultiOrderCartItem {
   mapsUrl?: string;
   lat?: number;
   lng?: number;
+  isDraft?: boolean;
 }
 
 export function loadMultiOrderCart(): MultiOrderCartItem[] {

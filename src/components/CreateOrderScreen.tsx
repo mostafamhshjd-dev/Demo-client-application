@@ -5,6 +5,7 @@ import {
   Banknote,
   CheckCircle2,
   ChevronDown,
+  Clock,
   Edit3,
   Eye,
   IdCard,
@@ -44,6 +45,7 @@ import {
 } from '../services/api';
 import {
   AreaOption,
+  BranchMode,
   GeocodeSearchResult,
   GovernorateOption,
   IntakeType,
@@ -87,6 +89,7 @@ import { WaybillPrintModal } from './WaybillPrintModal';
 interface CreateOrderScreenProps {
   currencySymbol?: string;
   branding?: TenantBranding | null;
+  branchMode?: BranchMode;
   isSingleBranch?: boolean;
   liveMapEnabled?: boolean;
   onShipmentCreated: (result: { id: string; trackingNumber: string }) => void;
@@ -98,11 +101,14 @@ const DEFAULT_CENTER = { lat: 30.0444, lng: 31.2357 };
 export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
   currencySymbol,
   branding,
+  branchMode,
   isSingleBranch = false,
   liveMapEnabled = true,
   onShipmentCreated,
   onShowToast,
 }) => {
+  const isSingleMap = (branchMode ?? branding?.branchMode) === 'single_map';
+
   const [governorates, setGovernorates] = useState<GovernorateOption[]>([]);
   const [areas, setAreas] = useState<AreaOption[]>([]);
   const [services, setServices] = useState<ServiceOption[]>([]);
@@ -124,9 +130,10 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
   // Street / map-synced address (separate from building/floor/apt so map NEVER wipes details)
   const [address, setAddress] = useState(() => initialDraft?.streetAddress || '');
   const [addressDetail, setAddressDetail] = useState(() => initialDraft?.addressDetail || '');
-  const [intakeType, setIntakeType] = useState<IntakeType>(
-    () => initialDraft?.intakeType || initialDefaults.intakeType || 'pickup'
+  const [intakeType, setIntakeType] = useState<IntakeType>(() =>
+    isSingleMap ? 'pickup' : initialDraft?.intakeType || initialDefaults.intakeType || 'pickup'
   );
+  const [readyForPickup, setReadyForPickup] = useState(true);
   const [serviceId, setServiceId] = useState(() => initialDraft?.serviceId || '');
   const [weight, setWeight] = useState<number>(
     () => initialDraft?.weight ?? initialDefaults.weight ?? 1
@@ -1026,7 +1033,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     saveSmartDefaults({
       governorateId: params.govId,
       areaId: params.aId,
-      intakeType: params.inType,
+      intakeType: isSingleMap ? 'pickup' : params.inType,
       weight: params.w,
       allowOpen: params.open,
     });
@@ -1075,7 +1082,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       areaId,
       streetAddress: address.trim(),
       addressDetail: addressDetail.trim(),
-      intakeType,
+      intakeType: isSingleMap ? 'pickup' : intakeType,
       serviceId: serviceId || undefined,
       weight,
       pieces,
@@ -1088,18 +1095,22 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       mapsUrl: mapsLinkInput.trim() || undefined,
       lat: selectedPin ? Number(selectedPin.lat) : undefined,
       lng: selectedPin ? Number(selectedPin.lng) : undefined,
+      isDraft: isSingleMap ? !readyForPickup : false,
     };
   };
 
-  const handleAddToCart = () => {
-    const item = buildCurrentOrderSnapshot();
-    if (!item) return;
+  const handleAddToCart = (forceDraft = false) => {
+    const baseItem = buildCurrentOrderSnapshot();
+    if (!baseItem) return;
+    const item: MultiOrderCartItem = forceDraft
+      ? { ...baseItem, isDraft: true }
+      : baseItem;
 
     setCartItems((prev) => [...prev, item]);
     persistUsedDefaultsAndChips({
       govId: item.governorateId,
       aId: item.areaId,
-      inType: item.intakeType,
+      inType: isSingleMap ? 'pickup' : item.intakeType,
       w: item.weight,
       open: item.allowOpen,
       codAmt: item.paymentMethod === 'cod' ? item.codAmount : 0,
@@ -1118,7 +1129,22 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     });
     clearOrderDraft();
     resetCustomerFieldsKeepDefaults();
-    onShowToast(`تمت إضافة الطلب للسلة (${cartItems.length + 1} طلبات)`);
+    if (isSingleMap) {
+      setReadyForPickup(true);
+    }
+    onShowToast(
+      item.isDraft
+        ? `تم حفظ الطلب كمسودة (${cartItems.length + 1} طلبات)`
+        : `تمت إضافة الطلب للسلة (${cartItems.length + 1} طلبات)`
+    );
+  };
+
+  const handleToggleCartItemDraft = (localId: string) => {
+    setCartItems((prev) =>
+      prev.map((item) =>
+        item.localId === localId ? { ...item, isDraft: !item.isDraft } : item
+      )
+    );
   };
 
   const handleEditCartItem = (item: MultiOrderCartItem) => {
@@ -1130,7 +1156,10 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     setAreaId(item.areaId);
     setAddress(item.streetAddress);
     setAddressDetail(item.addressDetail);
-    setIntakeType(item.intakeType);
+    setIntakeType(isSingleMap ? 'pickup' : item.intakeType);
+    if (isSingleMap) {
+      setReadyForPickup(!item.isDraft);
+    }
     if (item.serviceId) setServiceId(item.serviceId);
     setWeight(item.weight);
     setPieces(item.pieces);
@@ -1256,7 +1285,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             area_id: item.areaId || undefined,
             receiver_address: mergedAddr,
             address: mergedAddr,
-            intake_type: item.intakeType,
+            intake_type: isSingleMap ? 'pickup' : item.intakeType,
             weight: item.weight,
             pieces: item.pieces,
             shipment_value: item.paymentMethod === 'prepaid' ? 0 : item.codAmount,
@@ -1352,7 +1381,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       areaId: it.areaId,
       streetAddress: it.address,
       addressDetail: '',
-      intakeType,
+      intakeType: isSingleMap ? 'pickup' : intakeType,
       serviceId: serviceId || undefined,
       weight,
       pieces: 1,
@@ -1365,11 +1394,18 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       mapsUrl: it.mapsUrl,
       lat: it.lat,
       lng: it.lng,
+      isDraft: false,
     }));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitLockRef.current || isSubmitting || isSendingCart) return;
+
+    // In delivery mode (`single_map`), drafts stay locally until marked ready for pickup
+    if (isSingleMap && !readyForPickup) {
+      handleAddToCart(true);
+      return;
+    }
 
     const item = buildCurrentOrderSnapshot();
     if (!item) return;
@@ -1388,7 +1424,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         area_id: item.areaId || undefined,
         receiver_address: fullMergedAddress,
         address: fullMergedAddress,
-        intake_type: item.intakeType,
+        intake_type: isSingleMap ? 'pickup' : item.intakeType,
         weight: item.weight,
         pieces: item.pieces,
         shipment_value: item.paymentMethod === 'prepaid' ? 0 : item.codAmount,
@@ -1705,7 +1741,11 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             {cartItems.map((item, idx) => (
               <div
                 key={item.localId}
-                className="rounded-xl bg-surface-container-lowest p-2.5 flex items-start justify-between gap-2 border border-outline-variant/15"
+                className={`rounded-xl bg-surface-container-lowest p-2.5 flex items-start justify-between gap-2 border ${
+                  isSingleMap && item.isDraft
+                    ? 'border-amber-500/40 bg-amber-500/5'
+                    : 'border-outline-variant/15'
+                }`}
               >
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-on-surface">
@@ -1714,6 +1754,17 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                     <span className="font-telemetry text-[11px] text-on-surface-variant" dir="ltr">
                       {item.customerPhone}
                     </span>
+                    {isSingleMap && (
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                          item.isDraft
+                            ? 'bg-amber-500/20 text-amber-400'
+                            : 'bg-secondary/20 text-secondary'
+                        }`}
+                      >
+                        {item.isDraft ? 'مسودة (غير جاهز بعد)' : 'جاهز للاستلام'}
+                      </span>
+                    )}
                   </div>
                   <p className="text-[11px] text-on-surface-variant truncate">
                     {[
@@ -1739,6 +1790,19 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
+                  {isSingleMap && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleCartItemDraft(item.localId)}
+                      className={`h-8 px-2 rounded-lg text-[10px] font-bold transition-colors ${
+                        item.isDraft
+                          ? 'bg-secondary/20 hover:bg-secondary/30 text-secondary'
+                          : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-400'
+                      }`}
+                    >
+                      {item.isDraft ? 'جاهز الآن' : 'لمسودة'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleEditCartItem(item)}
@@ -1760,24 +1824,40 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             ))}
           </div>
 
-          <button
-            type="button"
-            disabled={isSendingCart || isSubmitting}
-            onClick={() => void executeBatchSubmission(cartItems)}
-            className="w-full h-11 rounded-xl bg-secondary text-on-secondary text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md hover:opacity-95 disabled:opacity-60"
-          >
-            {isSendingCart ? (
-              <>
-                <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
-                <span>جاري إصدار الأوردرات...</span>
-              </>
-            ) : (
-              <>
-                <Send className="w-4 h-4 shrink-0" />
-                <span>إصدار جميع الأوردرات ({cartItems.length})</span>
-              </>
-            )}
-          </button>
+          {(() => {
+            const readyCartItems = isSingleMap
+              ? cartItems.filter((it) => !it.isDraft)
+              : cartItems;
+            const draftCount = cartItems.length - readyCartItems.length;
+            return (
+              <button
+                type="button"
+                disabled={isSendingCart || isSubmitting || readyCartItems.length === 0}
+                onClick={() => void executeBatchSubmission(readyCartItems)}
+                className="w-full h-11 rounded-xl bg-secondary text-on-secondary text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md hover:opacity-95 disabled:opacity-55"
+              >
+                {isSendingCart ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+                    <span>جاري إرسال الطلبات...</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isSingleMap
+                        ? readyCartItems.length > 0
+                          ? `اطلب مندوب دليفري الآن (${readyCartItems.length} جاهز${
+                              draftCount > 0 ? ` · ${draftCount} مسودة` : ''
+                            })`
+                          : 'اضغط «جاهز الآن» على الطلب لإرساله للمناديب'
+                        : `إصدار جميع الأوردرات (${cartItems.length})`}
+                    </span>
+                  </>
+                )}
+              </button>
+            );
+          })()}
         </section>
       )}
 
@@ -1806,36 +1886,38 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             <span className="text-xs text-on-surface-variant font-telemetry">شحنة جديدة</span>
           </div>
 
-          {/* Intake Type Selector */}
-          <div className="flex flex-col gap-2">
-            <span className="text-xs font-semibold text-on-surface-variant">طريقة تسليم الشحنة للشركة</span>
-            <div className="grid grid-cols-2 gap-2 bg-surface-container-lowest p-1 rounded-xl">
-              <button
-                type="button"
-                onClick={() => setIntakeType('pickup')}
-                className={`py-2.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-                  intakeType === 'pickup'
-                    ? 'bg-surface-container-high text-secondary shadow-sm'
-                    : 'text-on-surface-variant hover:text-on-surface'
-                }`}
-              >
-                <Truck className="w-4 h-4 shrink-0" />
-                <span className="truncate">طلب مندوب بيك أب</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setIntakeType('dropoff')}
-                className={`py-2.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-                  intakeType === 'dropoff'
-                    ? 'bg-surface-container-high text-secondary shadow-sm'
-                    : 'text-on-surface-variant hover:text-on-surface'
-                }`}
-              >
-                <Warehouse className="w-4 h-4 shrink-0" />
-                <span className="truncate">تسليم للمقر</span>
-              </button>
+          {/* Intake Type Selector — COMPLETELY hidden in single_map delivery mode (always pickup) */}
+          {!isSingleMap && (
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-semibold text-on-surface-variant">طريقة تسليم الشحنة للشركة</span>
+              <div className="grid grid-cols-2 gap-2 bg-surface-container-lowest p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setIntakeType('pickup')}
+                  className={`py-2.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                    intakeType === 'pickup'
+                      ? 'bg-surface-container-high text-secondary shadow-sm'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  <Truck className="w-4 h-4 shrink-0" />
+                  <span className="truncate">طلب مندوب بيك أب</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIntakeType('dropoff')}
+                  className={`py-2.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                    intakeType === 'dropoff'
+                      ? 'bg-surface-container-high text-secondary shadow-sm'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  <Warehouse className="w-4 h-4 shrink-0" />
+                  <span className="truncate">تسليم للمقر</span>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Phone Number First for Instant Repeat Customer Lookup */}
           <div className="flex flex-col gap-1.5">
@@ -2521,29 +2603,77 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
               </div>
             </div>
 
+            {/* Delivery Readiness Toggle (only in single_map delivery mode) */}
+            {isSingleMap && (
+              <div className="grid grid-cols-2 gap-1.5 bg-surface-container-lowest p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setReadyForPickup(true)}
+                  className={`py-2 px-2.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                    readyForPickup
+                      ? 'bg-secondary/20 text-secondary shadow-sm'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">جاهز للاستلام فوراً</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReadyForPickup(false)}
+                  className={`py-2 px-2.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                    !readyForPickup
+                      ? 'bg-amber-500/20 text-amber-400 shadow-sm'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">تجهيز كمسودة (غير جاهز بعد)</span>
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-12 gap-2">
               <button
                 type="button"
-                onClick={handleAddToCart}
+                onClick={() => handleAddToCart(isSingleMap ? true : false)}
                 disabled={isSubmitting || isSendingCart || metaLoading}
                 className="col-span-5 sm:col-span-4 h-11 px-3 rounded-xl bg-surface-container-lowest hover:bg-surface-container border border-outline-variant/30 text-on-surface text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
               >
                 <Plus className="w-4 h-4 text-primary shrink-0" />
                 <span className="truncate">
-                  أضف للسلة{cartItems.length > 0 ? ` (${cartItems.length})` : ''}
+                  {isSingleMap
+                    ? `حفظ كمسودة${cartItems.length > 0 ? ` (${cartItems.length})` : ''}`
+                    : `أضف للسلة${cartItems.length > 0 ? ` (${cartItems.length})` : ''}`}
                 </span>
               </button>
 
               <button
                 type="submit"
                 disabled={isSubmitting || isSendingCart || metaLoading}
-                className="col-span-7 sm:col-span-8 h-11 px-4 rounded-xl bg-secondary text-on-secondary text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md active:scale-[0.98] transition-all hover:opacity-95 disabled:opacity-65"
+                className={`col-span-7 sm:col-span-8 h-11 px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md active:scale-[0.98] transition-all hover:opacity-95 disabled:opacity-65 ${
+                  isSingleMap && !readyForPickup
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'bg-secondary text-on-secondary'
+                }`}
               >
                 {isSubmitting ? (
                   <>
                     <span className="w-4 h-4 rounded-full border-2 border-on-secondary border-t-transparent animate-spin shrink-0" />
-                    <span>جاري الإصدار...</span>
+                    <span>{isSingleMap ? 'جاري طلب المندوب...' : 'جاري الإصدار...'}</span>
                   </>
+                ) : isSingleMap ? (
+                  readyForPickup ? (
+                    <>
+                      <Send className="w-4 h-4 shrink-0" />
+                      <span>اطلب مندوب دليفري الآن</span>
+                    </>
+                  ) : (
+                    <>
+                      <Clock className="w-4 h-4 shrink-0" />
+                      <span>تجهيز كمسودة (غير جاهز بعد)</span>
+                    </>
+                  )
                 ) : (
                   <>
                     <Send className="w-4 h-4 shrink-0" />

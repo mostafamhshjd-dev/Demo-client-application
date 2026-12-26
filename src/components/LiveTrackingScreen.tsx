@@ -40,13 +40,19 @@ import {
   trackShipmentByNumber,
 } from '../services/api';
 import {
+  BranchMode,
   MapLocation,
   Shipment,
   ShipmentMapMode,
   TenantBranding,
   TrackResponse,
 } from '../types/logistics';
-import { buildCustomerWhatsAppMessage, buildCustomerWhatsAppUrl, formatCleanNumber } from '../utils/formatters';
+import {
+  buildCustomerWhatsAppMessage,
+  buildCustomerWhatsAppUrl,
+  formatCleanNumber,
+  formatMerchantStatusLabel,
+} from '../utils/formatters';
 import { attachEsriWithOsmFallback } from '../utils/leafletTiles';
 import { createShipmentPinIcon, getShipmentPinVisual } from '../utils/mapMarkers';
 import { formatTelHref, formatWhatsAppHref } from '../utils/phone';
@@ -197,6 +203,7 @@ interface LiveTrackingScreenProps {
   branding?: TenantBranding | null;
   currencySymbol?: string;
   isSingleBranch?: boolean;
+  branchMode?: BranchMode;
   liveMapEnabled?: boolean;
   onBack: () => void;
   onCopyAwb: (awb: string) => void;
@@ -211,6 +218,7 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
   branding,
   currencySymbol,
   isSingleBranch = false,
+  branchMode,
   liveMapEnabled = true,
   onBack,
   onCopyAwb,
@@ -219,6 +227,7 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
   onShowToast,
 }) => {
   const activeBranding = branding ?? getStoredTenantBranding();
+  const isSingleMap = (branchMode ?? activeBranding?.branchMode) === 'single_map';
   const [shipment, setShipment] = useState<Shipment | null>(initialShipment || null);
   const [liveTrack, setLiveTrack] = useState<TrackResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -560,7 +569,13 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                         ) : (
                           <Truck className="w-4 h-4" />
                         )}
-                        {shipment.statusLabel}
+                        {formatMerchantStatusLabel({
+                          isSingleMap,
+                          statusKey: shipment.statusKey,
+                          statusLabel: shipment.statusLabel,
+                          statusId: shipment.statusId,
+                          hasCourier: Boolean(courierName),
+                        })}
                       </span>
                       <span className="text-[11px] text-on-surface-variant font-telemetry">
                         #{shipment.statusId}

@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ClipboardPaste,
+  Clock,
   Edit3,
   Link2,
   MapPin,
@@ -49,6 +50,7 @@ import {
   buildBatchSummaryWhatsAppUrl,
   buildCustomerWhatsAppUrl,
   formatCleanNumber,
+  formatMerchantStatusLabel,
   mergeFullAddress,
 } from '../utils/formatters';
 import { findLocalRecipient, saveLocalRecipient } from '../utils/orderStorage';
@@ -245,6 +247,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   const [queuedOrders, setQueuedOrders] = useState<QuickOrderDraft[]>(() => loadQuickCart());
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [readyForPickup, setReadyForPickup] = useState(true);
 
   useEffect(() => {
     saveQuickCart(queuedOrders);
@@ -508,6 +511,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     setLookupMatchedInfo(null);
     setPasteSummary(null);
     setFormError(null);
+    setReadyForPickup(true);
     lastLookedUpPhoneRef.current = '';
     if (!keepRegion && governorates.length > 0) {
       const firstGov = governorates[0].id;
@@ -525,7 +529,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     addressDetail.trim().length > 0 ||
     contentDescription.trim().length > 0;
 
-  const buildValidatedDraft = (): QuickOrderDraft | null => {
+  const buildValidatedDraft = (forceDraft?: boolean): QuickOrderDraft | null => {
     const cleanPhone = normalizeDigits(customerPhone).replace(/[^\d+]/g, '').trim();
     const cleanName = customerName.trim();
     const cleanAddress = mergeFullAddress(address, addressDetail);
@@ -568,11 +572,12 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       paymentMethod,
       codAmount: numericCod,
       notes: notes.trim(),
+      isDraft: forceDraft !== undefined ? forceDraft : !readyForPickup,
     };
   };
 
-  const handleAddAnotherOrder = () => {
-    const draft = buildValidatedDraft();
+  const handleAddAnotherOrder = (forceDraft?: boolean) => {
+    const draft = buildValidatedDraft(forceDraft);
     if (!draft) return;
     saveLocalRecipient({
       phone: draft.customerPhone,
@@ -587,7 +592,19 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     });
     setQueuedOrders((prev) => [...prev, draft]);
     resetDraftForm(true);
-    onShowToast(`تمت إضافة الطلب للسلة (${queuedOrders.length + 1} طلبات)`);
+    onShowToast(
+      draft.isDraft
+        ? 'تم تجهيز الطلب كمسودة — لن يُرسل للمناديب حتى تحدده جاهزاً'
+        : `تمت إضافة الطلب الجاهز للدفعة (${queuedOrders.filter((o) => !o.isDraft).length + 1} جاهز)`
+    );
+  };
+
+  const handleToggleQueuedDraft = (localId: string) => {
+    setQueuedOrders((prev) =>
+      prev.map((item) =>
+        item.localId === localId ? { ...item, isDraft: !item.isDraft } : item
+      )
+    );
   };
 
   const handleEditQueuedOrder = (order: QuickOrderDraft) => {
@@ -609,6 +626,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     setPaymentMethod(order.paymentMethod);
     setCodAmountInput(order.paymentMethod === 'prepaid' ? '0' : String(order.codAmount || ''));
     setNotes(order.notes);
+    setReadyForPickup(!order.isDraft);
     setQueuedOrders((prev) => prev.filter((item) => item.localId !== order.localId));
     setFormError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -617,6 +635,13 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   const handleRemoveQueuedOrder = (localId: string) => {
     setQueuedOrders((prev) => prev.filter((item) => item.localId !== localId));
   };
+
+  const readyQueuedOrders = useMemo(
+    () => queuedOrders.filter((order) => !order.isDraft),
+    [queuedOrders]
+  );
+
+  const draftQueuedCount = queuedOrders.length - readyQueuedOrders.length;
 
   const totalQueuedCod = useMemo(
     () =>
@@ -764,7 +789,8 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       setActiveDispatch(nextDispatch);
       saveStoredDispatch(nextDispatch);
       if (clearQueue) {
-        setQueuedOrders([]);
+        const sentIds = new Set(ordersToSend.map((o) => o.localId));
+        setQueuedOrders((prev) => prev.filter((o) => !sentIds.has(o.localId)));
         resetDraftForm(true);
       }
       onOrdersSubmitted?.();
@@ -797,15 +823,29 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       paymentMethod: it.paymentMethod,
       codAmount: it.codAmount,
       notes: it.notes,
+      isDraft: !readyForPickup,
     }));
 
   const handleSubmitBatch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
 
-    let ordersToSend = [...queuedOrders];
+    if (!readyForPickup) {
+      if (hasAnyDraftInput || queuedOrders.length === 0) {
+        handleAddAnotherOrder(true);
+        return;
+      }
+      if (readyQueuedOrders.length === 0) {
+        onShowToast('لا توجد طلبات جاهزة للاستلام — فعّل خيار «جاهز للاستلام فوراً» أولاً');
+        return;
+      }
+      await sendOrdersBatch(readyQueuedOrders, true);
+      return;
+    }
+
+    let ordersToSend = [...readyQueuedOrders];
     if (hasAnyDraftInput || ordersToSend.length === 0) {
-      const draft = buildValidatedDraft();
+      const draft = buildValidatedDraft(false);
       if (!draft) return;
       ordersToSend = [...ordersToSend, draft];
     }
@@ -821,7 +861,8 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   };
 
   const totalPendingOrdersCount =
-    queuedOrders.length + (hasAnyDraftInput ? 1 : queuedOrders.length === 0 ? 1 : 0);
+    readyQueuedOrders.length +
+    (readyForPickup && (hasAnyDraftInput || readyQueuedOrders.length === 0) ? 1 : 0);
 
   return (
     <div className="flex flex-col w-full space-y-4 text-right max-w-4xl mx-auto">
@@ -923,13 +964,21 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
 
               const statusText = isOffering
                 ? batch.wave
-                  ? `جاري البحث عن أقرب مندوب... (الموجة ${batch.wave})`
-                  : 'جاري البحث عن أقرب مندوب...'
+                  ? `بانتظار مندوب (جاري البحث عن الأقرب) — الموجة ${batch.wave}`
+                  : 'بانتظار مندوب (جاري البحث عن الأقرب)'
                 : isAssigned
-                ? `قبل المندوب ${batch.courierName || 'المعتمد'} وهو في طريقه للاستلام`
+                ? batch.courierName
+                  ? `المندوب في طريقه إليك — ${batch.courierName}`
+                  : 'المندوب في طريقه إليك'
                 : isManual
-                ? 'تم استلام الطلبات وجارٍ التخصيص من الإدارة'
-                : batch.statusLabel || 'تم استلام خط السير';
+                ? 'بانتظار مندوب (جاري البحث عن الأقرب) — متابعة الإدارة'
+                : batch.status === 'completed'
+                ? 'تم التسليم'
+                : formatMerchantStatusLabel({
+                    isSingleMap: true,
+                    statusLabel: batch.statusLabel || 'بانتظار مندوب (جاري البحث عن الأقرب)',
+                    hasCourier: Boolean(batch.courierName),
+                  });
 
               return (
                 <div
@@ -1485,9 +1534,21 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
         {queuedOrders.length > 0 && (
           <div className="rounded-xl bg-surface-container-low border border-outline-variant/20 p-3 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-on-surface">
-                الطلبات الجاهزة في هذه الدفعة ({formatArabicOrdersCount(queuedOrders.length)})
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-on-surface">
+                  طلبات الدفعة ({formatArabicOrdersCount(queuedOrders.length)})
+                </span>
+                {readyQueuedOrders.length > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-secondary/15 text-secondary text-[10px] font-bold">
+                    {readyQueuedOrders.length} جاهز للاستلام
+                  </span>
+                )}
+                {draftQueuedCount > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-bold">
+                    {draftQueuedCount} مسودة
+                  </span>
+                )}
+              </div>
               <span className="text-xs font-telemetry font-bold text-secondary">
                 إجمالي التحصيل: {formatCleanNumber(totalQueuedCod)} {activeCurrency}
               </span>
@@ -1497,12 +1558,23 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
               {queuedOrders.map((order, index) => (
                 <div
                   key={order.localId}
-                  className="rounded-lg bg-surface-container-lowest p-2.5 flex items-start justify-between gap-2 border border-outline-variant/15"
+                  className={`rounded-lg bg-surface-container-lowest p-2.5 flex items-start justify-between gap-2 border ${
+                    order.isDraft ? 'border-amber-500/35' : 'border-outline-variant/15'
+                  }`}
                 >
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-on-surface">
                       <span className="text-secondary font-telemetry">#{index + 1}</span>
                       <span className="truncate">{order.customerName}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          order.isDraft
+                            ? 'bg-amber-500/15 text-amber-400'
+                            : 'bg-secondary/15 text-secondary'
+                        }`}
+                      >
+                        {order.isDraft ? 'مسودة (غير جاهز)' : 'جاهز للاستلام'}
+                      </span>
                       <span className="text-[11px] font-telemetry text-on-surface-variant" dir="ltr">
                         {order.customerPhone}
                       </span>
@@ -1529,6 +1601,17 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
+                      onClick={() => handleToggleQueuedDraft(order.localId)}
+                      className={`h-8 px-2 rounded-lg text-[10px] font-bold transition-colors whitespace-nowrap ${
+                        order.isDraft
+                          ? 'bg-secondary/15 hover:bg-secondary/25 text-secondary'
+                          : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-400'
+                      }`}
+                    >
+                      {order.isDraft ? 'جاهز الآن' : 'لمسودة'}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleEditQueuedOrder(order)}
                       aria-label="تعديل الطلب"
                       className="w-8 h-8 rounded-lg bg-surface-container-high hover:bg-surface-bright text-on-surface-variant flex items-center justify-center"
@@ -1550,35 +1633,89 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
           </div>
         )}
 
+        {/* Delivery Readiness Toggle */}
+        <div className="space-y-2 pt-1">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setReadyForPickup(true)}
+              className={`h-10 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-colors ${
+                readyForPickup
+                  ? 'bg-secondary/15 border-secondary text-secondary'
+                  : 'bg-surface-container-lowest border-outline-variant/20 text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span className="truncate">جاهز للاستلام فوراً</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setReadyForPickup(false)}
+              className={`h-10 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-colors ${
+                !readyForPickup
+                  ? 'bg-amber-500/15 border-amber-500 text-amber-400'
+                  : 'bg-surface-container-lowest border-outline-variant/20 text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <Clock className="w-4 h-4 shrink-0" />
+              <span className="truncate">تجهيز كمسودة (غير جاهز بعد)</span>
+            </button>
+          </div>
+          {!readyForPickup && (
+            <p className="text-[11px] font-semibold text-amber-400">
+              الطلبات المحفوظة كمسودة لن تُرسل للمناديب إلا بعد تحديدها «جاهز للاستلام فوراً».
+            </p>
+          )}
+        </div>
+
         {/* Action Buttons */}
         <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
           <button
             type="button"
-            onClick={handleAddAnotherOrder}
+            onClick={() => handleAddAnotherOrder(true)}
+            disabled={submitting}
+            className="h-12 px-4 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-60 sm:flex-1"
+          >
+            <Clock className="w-4 h-4 shrink-0" />
+            <span>حفظ كمسودة</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleAddAnotherOrder(false)}
             disabled={submitting}
             className="h-12 px-4 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-60 sm:flex-1"
           >
             <Plus className="w-4 h-4 text-secondary shrink-0" />
-            <span>إضافة طلب آخر لنفس الدفعة</span>
+            <span>إضافة طلب آخر</span>
           </button>
 
           <button
             type="submit"
             disabled={submitting}
-            className="h-12 px-5 rounded-xl bg-secondary text-on-secondary text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md hover:opacity-95 active:scale-[0.99] transition-all disabled:opacity-60 sm:flex-[1.3]"
+            className={`h-12 px-5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md hover:opacity-95 active:scale-[0.99] transition-all disabled:opacity-60 sm:flex-[1.4] ${
+              readyForPickup
+                ? 'bg-secondary text-on-secondary'
+                : 'bg-amber-500 text-slate-950'
+            }`}
           >
             {submitting ? (
               <>
                 <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
-                <span>جاري الإرسال والتوزيع...</span>
+                <span>جاري طلب المندوب...</span>
+              </>
+            ) : !readyForPickup ? (
+              <>
+                <Clock className="w-4 h-4 shrink-0" />
+                <span>تجهيز كمسودة (غير جاهز بعد)</span>
               </>
             ) : (
               <>
                 <Send className="w-4 h-4 shrink-0" />
                 <span>
                   {totalPendingOrdersCount > 1
-                    ? `إرسال الدفعة (${formatArabicOrdersCount(totalPendingOrdersCount)}) وتوزيع خطوط السير`
-                    : 'إرسال الطلب الآن وتوزيع المندوب'}
+                    ? `اطلب مندوب دليفري الآن (${totalPendingOrdersCount} جاهز)`
+                    : 'اطلب مندوب دليفري الآن'}
                 </span>
               </>
             )}

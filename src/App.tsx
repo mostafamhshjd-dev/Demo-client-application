@@ -388,6 +388,7 @@ export default function App() {
           branding={tenantBranding}
           currencySymbol={activeCurrency}
           isSingleBranch={isSingleBranch}
+          branchMode={effectiveBranchMode}
           liveMapEnabled={liveMapEnabled}
           onBack={() => setActiveRoute(previousRoute)}
           onCopyAwb={handleCopyAwb}
@@ -427,6 +428,7 @@ export default function App() {
           merchant={merchant}
           branding={tenantBranding}
           isSingleBranch={isSingleBranch}
+          branchMode={effectiveBranchMode}
           liveMapEnabled={liveMapEnabled}
           quickDispatchActive={quickDispatchActive}
           data={dashboardData}
@@ -448,6 +450,7 @@ export default function App() {
           initialScope={shipmentsHubScope}
           branding={tenantBranding}
           isSingleBranch={isSingleBranch}
+          branchMode={effectiveBranchMode}
           liveMapEnabled={liveMapEnabled}
           onCopyAwb={handleCopyAwb}
           onTrackShipment={handleTrackShipment}
@@ -471,6 +474,7 @@ export default function App() {
           currencySymbol={activeCurrency}
           branding={tenantBranding}
           isSingleBranch={isSingleBranch}
+          branchMode={effectiveBranchMode}
           liveMapEnabled={liveMapEnabled}
           onShipmentCreated={({ id }) => {
             void loadDashboardAndProfile();

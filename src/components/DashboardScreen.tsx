@@ -20,13 +20,22 @@ import {
 } from 'lucide-react';
 import React, { useState } from 'react';
 import { getStoredCurrencySymbol } from '../services/api';
-import { DashboardData, MerchantProfile, RouteId, Shipment, TenantBranding } from '../types/logistics';
+import {
+  BranchMode,
+  DashboardData,
+  MerchantProfile,
+  RouteId,
+  Shipment,
+  TenantBranding,
+} from '../types/logistics';
+import { formatMerchantStatusLabel } from '../utils/formatters';
 import { WaybillPrintModal } from './WaybillPrintModal';
 
 interface DashboardScreenProps {
   merchant: MerchantProfile;
   branding?: TenantBranding | null;
   isSingleBranch?: boolean;
+  branchMode?: BranchMode;
   liveMapEnabled?: boolean;
   quickDispatchActive?: boolean;
   data: DashboardData | null;
@@ -43,6 +52,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   merchant,
   branding,
   isSingleBranch = false,
+  branchMode,
   liveMapEnabled = true,
   quickDispatchActive = false,
   data,
@@ -54,6 +64,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onReviewReturns,
   onRequestPayout,
 }) => {
+  const isSingleMap = (branchMode ?? branding?.branchMode) === 'single_map';
   const [printShipment, setPrintShipment] = useState<Shipment | null>(null);
   const stats = data?.stats || {
     total: 0,
@@ -222,13 +233,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 <div className="w-9 h-9 rounded-md bg-primary-container text-primary flex items-center justify-center">
                   <Package className="w-5 h-5" />
                 </div>
-                <span className="text-xs font-semibold text-primary">بالمخزن</span>
+                <span className="text-xs font-semibold text-primary">
+                  {isSingleMap ? 'بانتظار مندوب' : 'بالمخزن'}
+                </span>
               </div>
               <div className="mt-3">
                 <div className="text-2xl font-bold text-on-surface font-telemetry">
                   {stats.inWarehouse.toLocaleString('en-US')}
                 </div>
-                <span className="text-xs text-on-surface-variant">جاهز للخروج</span>
+                <span className="text-xs text-on-surface-variant">
+                  {isSingleMap ? 'جاري البحث عن الأقرب' : 'جاهز للخروج'}
+                </span>
               </div>
             </button>
 
@@ -242,13 +257,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 <div className="w-9 h-9 rounded-md bg-tertiary-container text-tertiary flex items-center justify-center">
                   <Truck className="w-5 h-5" />
                 </div>
-                <span className="text-xs font-semibold text-tertiary">نشط</span>
+                <span className="text-xs font-semibold text-tertiary">
+                  {isSingleMap ? 'مع المندوب' : 'نشط'}
+                </span>
               </div>
               <div className="mt-3">
                 <div className="text-2xl font-bold text-tertiary font-telemetry">
                   {stats.inTransit.toLocaleString('en-US')}
                 </div>
-                <span className="text-xs text-on-surface-variant">قيد التوصيل</span>
+                <span className="text-xs text-on-surface-variant">
+                  {isSingleMap ? 'تم الاستلام — في طريقه للعميل' : 'قيد التوصيل'}
+                </span>
               </div>
             </button>
 
@@ -268,7 +287,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 <div className="text-2xl font-bold text-secondary font-telemetry">
                   {stats.delivered.toLocaleString('en-US')}
                 </div>
-                <span className="text-xs text-on-surface-variant">تم التسليم بنجاح</span>
+                <span className="text-xs text-on-surface-variant">
+                  {isSingleMap ? 'تم التسليم' : 'تم التسليم بنجاح'}
+                </span>
               </div>
             </button>
 
@@ -362,7 +383,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     ) : (
                       <Package className="w-3.5 h-3.5" />
                     )}
-                    {shipment.statusLabel}
+                    {formatMerchantStatusLabel({
+                      isSingleMap,
+                      statusKey: shipment.statusKey,
+                      statusLabel: shipment.statusLabel,
+                      statusId: shipment.statusId,
+                      hasCourier: Boolean(shipment.courierName),
+                    })}
                   </span>
                 </div>
 
