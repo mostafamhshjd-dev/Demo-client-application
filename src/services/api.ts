@@ -20,6 +20,7 @@ import {
   MapLocation,
   MerchantProfile,
   MetaResponse,
+  PaymentMethod,
   PriceCalculation,
   QuickBatchSubmitResult,
   QuickOrderDraft,
@@ -836,8 +837,14 @@ function mapShipment(raw: Record<string, unknown>, fallbackCurrency?: string): S
   const shippingFee = num(raw.shipping_fee ?? raw.delivery_fee ?? raw.shipping_cost);
   const totalAmount = num(raw.total_amount ?? raw.total ?? raw.cod_total, shipmentValue);
   const paymentRaw = str(raw.payment_method || raw.payment_type).toLowerCase();
-  const paymentMethod: 'cod' | 'prepaid' =
-    paymentRaw.includes('prepaid') || paymentRaw === '0' || shipmentValue === 0 ? 'prepaid' : 'cod';
+  const paymentMethod: PaymentMethod =
+    paymentRaw === 'prepaid_full'
+      ? 'prepaid_full'
+      : paymentRaw === 'prepaid_customer_shipping'
+      ? 'prepaid_customer_shipping'
+      : paymentRaw.includes('prepaid') || paymentRaw === '0' || shipmentValue === 0
+      ? 'prepaid'
+      : 'cod';
 
   const merchantNotesRaw = raw.merchant_notes || raw.notes_history;
   const merchantNotes = Array.isArray(merchantNotesRaw)
@@ -1962,6 +1969,12 @@ export async function createShipment(payload: {
   weight: number;
   pieces: number;
   shipment_value: number;
+  cod_amount?: number;
+  payment_method?: PaymentMethod;
+  is_prepaid?: boolean | number;
+  shipping_payer?: 'customer' | 'merchant';
+  merchant_pays_shipping?: boolean | number;
+  collect_shipping_from_customer?: boolean | number;
   service_id?: string;
   notes?: string;
   content_description?: string;
@@ -2665,7 +2678,12 @@ export async function submitQuickOrderBatch(
     const cleanContent = order.contentDescription.trim();
     const cleanNotes = order.notes.trim();
     const cleanMapsUrl = (order.mapsUrl || '').trim();
-    const codValue = order.paymentMethod === 'prepaid' ? 0 : Math.max(0, Number(order.codAmount) || 0);
+    const isPrepaid =
+      order.paymentMethod === 'prepaid' ||
+      order.paymentMethod === 'prepaid_customer_shipping' ||
+      order.paymentMethod === 'prepaid_full';
+    const isMerchantPaysShipping = order.paymentMethod === 'prepaid_full';
+    const codValue = isPrepaid ? 0 : Math.max(0, Number(order.codAmount) || 0);
 
     const item: Record<string, unknown> = {
       receiver_name: cleanName,
@@ -2684,7 +2702,10 @@ export async function submitQuickOrderBatch(
       shipment_value: codValue,
       cod_amount: codValue,
       payment_method: order.paymentMethod,
-      is_prepaid: order.paymentMethod === 'prepaid' ? 1 : 0,
+      is_prepaid: isPrepaid ? 1 : 0,
+      shipping_payer: isMerchantPaysShipping ? 'merchant' : 'customer',
+      merchant_pays_shipping: isMerchantPaysShipping ? 1 : 0,
+      collect_shipping_from_customer: isMerchantPaysShipping ? 0 : 1,
       quick_order: 1,
       auto_geocode: 1,
     };

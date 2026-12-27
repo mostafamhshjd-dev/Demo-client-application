@@ -11,6 +11,11 @@ export type RouteId =
 
 export type IntakeType = 'pickup' | 'dropoff';
 export type BranchMode = 'single' | 'single_map' | 'multi';
+export type PaymentMethod =
+  | 'cod'
+  | 'prepaid'
+  | 'prepaid_customer_shipping'
+  | 'prepaid_full';
 
 export interface TrackingStep {
   title: string;
@@ -40,7 +45,7 @@ export interface Shipment {
   statusId: number;
   statusLabel: string;
   statusKey: 'warehouse' | 'in_transit' | 'delivered' | 'returned' | 'cancelled' | 'other';
-  paymentMethod: 'cod' | 'prepaid';
+  paymentMethod: PaymentMethod;
   shipmentValue: number;
   shippingFee: number;
   totalAmount: number;
@@ -329,8 +334,9 @@ export interface QuickOrderDraft {
   lat?: number;
   lng?: number;
   contentDescription: string;
-  paymentMethod: 'cod' | 'prepaid';
+  paymentMethod: PaymentMethod;
   codAmount: number;
+  shippingFee?: number;
   notes: string;
   isDraft?: boolean;
 }

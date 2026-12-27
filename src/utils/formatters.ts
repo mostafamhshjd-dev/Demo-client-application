@@ -1,5 +1,5 @@
 import { API_ORIGIN, getStoredTenantSlug } from '../services/api';
-import { TenantBranding } from '../types/logistics';
+import { PaymentMethod, TenantBranding } from '../types/logistics';
 
 /**
  * Formats numbers cleanly without trailing `.00`, keeping decimals only when real.
@@ -166,13 +166,65 @@ export function buildTenantLinks(
   return { appUrl, trackUrl };
 }
 
+export function isPrepaidPayment(method?: PaymentMethod | string): boolean {
+  return (
+    method === 'prepaid' ||
+    method === 'prepaid_customer_shipping' ||
+    method === 'prepaid_full'
+  );
+}
+
+export function getPaymentShortLabel(method?: PaymentMethod): string {
+  switch (method) {
+    case 'prepaid_customer_shipping':
+      return 'مدفوع أونلاين — العميل يدفع الشحن فقط';
+    case 'prepaid_full':
+      return 'مدفوع أونلاين بالكامل — زيرو عند الباب';
+    case 'prepaid':
+      return 'مدفوع مسبقاً';
+    default:
+      return 'كاش عند الاستلام';
+  }
+}
+
+export function getCustomerDoorAmount(params: {
+  paymentMethod?: PaymentMethod;
+  codAmount?: number;
+  shippingFee?: number;
+  totalCodFromServer?: number;
+}): number {
+  const shipping = Math.max(0, Number(params.shippingFee) || 0);
+  const cod = Math.max(0, Number(params.codAmount) || 0);
+  if (params.paymentMethod === 'prepaid_full' || params.paymentMethod === 'prepaid') {
+    return 0;
+  }
+  if (params.paymentMethod === 'prepaid_customer_shipping') {
+    return shipping;
+  }
+  if (typeof params.totalCodFromServer === 'number' && !Number.isNaN(params.totalCodFromServer)) {
+    return Math.max(0, params.totalCodFromServer);
+  }
+  return cod + shipping;
+}
+
+export function getMerchantShippingDeduction(params: {
+  paymentMethod?: PaymentMethod;
+  shippingFee?: number;
+}): number {
+  if (params.paymentMethod === 'prepaid_full') {
+    return Math.max(0, Number(params.shippingFee) || 0);
+  }
+  return 0;
+}
+
 export interface CustomerWhatsAppParams {
   phone: string;
   trackingNumber: string;
   customerName?: string;
   contentDescription?: string;
-  paymentMethod?: 'cod' | 'prepaid';
+  paymentMethod?: PaymentMethod;
   codAmount?: number;
+  shippingFee?: number;
   currencySymbol?: string;
   branding?: TenantBranding | null;
   companyName?: string;
@@ -188,12 +240,9 @@ export function buildCustomerWhatsAppMessage(params: CustomerWhatsAppParams): st
   const { trackUrl } = buildTenantLinks(resolvedSlug, params.trackingNumber);
   const currency = params.currencySymbol || params.branding?.currencySymbol || 'ج.م';
 
-  const isPrepaid =
-    params.paymentMethod === 'prepaid' ||
-    (typeof params.codAmount === 'number' && params.codAmount <= 0);
-  const amountLine = isPrepaid
-    ? 'مدفوع مسبقاً'
-    : `${formatCleanNumber(params.codAmount ?? 0)} ${currency}`;
+  const method = params.paymentMethod || 'cod';
+  const shippingFee = Math.max(0, Number(params.shippingFee) || 0);
+  const codVal = Math.max(0, Number(params.codAmount) || 0);
 
   const lines: string[] = [
     `مرحباً${params.customerName?.trim() ? ` ${params.customerName.trim()}` : ''}،`,
@@ -205,7 +254,28 @@ export function buildCustomerWhatsAppMessage(params: CustomerWhatsAppParams): st
     lines.push(`محتوى الطلب: ${params.contentDescription.trim()}`);
   }
 
-  lines.push(`المبلغ المطلوب تحصيله: ${amountLine}`);
+  if (method === 'prepaid_full') {
+    lines.push('حالة الدفع: *مدفوع مسبقاً بالكامل*');
+    lines.push(`المبلغ المطلوب تحصيله عند الباب: 0 ${currency} (بدون أي مصاريف عند الاستلام)`);
+  } else if (method === 'prepaid_customer_shipping') {
+    lines.push('حالة الدفع: قيمة الطلب *مدفوع مسبقاً*');
+    if (shippingFee > 0) {
+      lines.push(
+        `المبلغ المطلوب تحصيله: ${formatCleanNumber(shippingFee)} ${currency} (مصاريف الشحن فقط)`
+      );
+    } else if (codVal > 0) {
+      lines.push(
+        `المبلغ المطلوب تحصيله: ${formatCleanNumber(codVal)} ${currency} (مصاريف الشحن فقط)`
+      );
+    } else {
+      lines.push('المبلغ المطلوب تحصيله: مصاريف الشحن فقط');
+    }
+  } else if (method === 'prepaid' || codVal <= 0) {
+    lines.push('المبلغ المطلوب تحصيله: *مدفوع مسبقاً*');
+  } else {
+    lines.push(`المبلغ المطلوب تحصيله: ${formatCleanNumber(codVal)} ${currency}`);
+  }
+
   lines.push(`رابط التتبع المباشر: ${trackUrl}`);
 
   return lines.join('\n');

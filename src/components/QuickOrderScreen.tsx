@@ -1,9 +1,12 @@
 import {
   AlertCircle,
+  BadgeCheck,
+  Banknote,
   CheckCircle2,
   ChevronDown,
   ClipboardPaste,
   Clock,
+  CreditCard,
   Edit3,
   Link2,
   MapPin,
@@ -30,6 +33,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVoiceDictation } from '../hooks/useVoiceDictation';
 import {
   ApiError,
+  calculatePrice,
   fetchBatchStatus,
   fetchMeta,
   getStoredCurrencySymbol,
@@ -42,6 +46,8 @@ import {
   BatchSummaryInfo,
   DispatchBatchItem,
   GovernorateOption,
+  PaymentMethod,
+  PriceCalculation,
   QuickOrderDraft,
   TenantBranding,
 } from '../types/logistics';
@@ -51,6 +57,10 @@ import {
   buildCustomerWhatsAppUrl,
   formatCleanNumber,
   formatMerchantStatusLabel,
+  getCustomerDoorAmount,
+  getMerchantShippingDeduction,
+  getPaymentShortLabel,
+  isPrepaidPayment,
   mergeFullAddress,
 } from '../utils/formatters';
 import { findLocalRecipient, saveLocalRecipient } from '../utils/orderStorage';
@@ -73,8 +83,9 @@ interface SubmittedOrderRef {
   customerName: string;
   customerPhone: string;
   contentDescription: string;
-  paymentMethod: 'cod' | 'prepaid';
+  paymentMethod: PaymentMethod;
   codAmount: number;
+  shippingFee?: number;
 }
 
 interface StoredActiveDispatch {
@@ -226,9 +237,11 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   const [showMapsInput, setShowMapsInput] = useState(false);
   const [parsedCoords, setParsedCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [contentDescription, setContentDescription] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'prepaid'>('cod');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
   const [codAmountInput, setCodAmountInput] = useState('');
   const [notes, setNotes] = useState('');
+  const [priceCalc, setPriceCalc] = useState<PriceCalculation | null>(null);
+  const [priceLoading, setPriceLoading] = useState(false);
 
   // Auto Lookup State
   const [lookupLoading, setLookupLoading] = useState(false);
@@ -293,6 +306,34 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   useEffect(() => {
     void loadMeta();
   }, [loadMeta]);
+
+  useEffect(() => {
+    if (!governorateId) return;
+    const numericVal =
+      paymentMethod === 'cod'
+        ? Math.max(0, parseFloat(normalizeDigits(codAmountInput || '0')) || 0)
+        : 0;
+
+    const timer = window.setTimeout(async () => {
+      setPriceLoading(true);
+      try {
+        const res = await calculatePrice({
+          governorate_id: governorateId,
+          area_id: areaId || undefined,
+          weight: 1,
+          shipment_value: numericVal,
+          intake_type: 'pickup',
+        });
+        setPriceCalc(res);
+      } catch {
+        // Keep previous calculation if transient error occurs
+      } finally {
+        setPriceLoading(false);
+      }
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [governorateId, areaId, codAmountInput, paymentMethod]);
 
   const filteredAreas = useMemo(() => {
     if (!governorateId) return areas;
@@ -453,7 +494,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     if (parsed.address) setAddress(parsed.address);
     if (parsed.contentDescription) setContentDescription(parsed.contentDescription);
     if (parsed.paymentMethod === 'prepaid') {
-      setPaymentMethod('prepaid');
+      setPaymentMethod('prepaid_full');
       setCodAmountInput('0');
     } else if (parsed.codAmount !== undefined) {
       setPaymentMethod('cod');
@@ -552,10 +593,9 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       return null;
     }
 
-    const numericCod =
-      paymentMethod === 'prepaid'
-        ? 0
-        : Math.max(0, parseFloat(normalizeDigits(codAmountInput || '0')) || 0);
+    const numericCod = isPrepaidPayment(paymentMethod)
+      ? 0
+      : Math.max(0, parseFloat(normalizeDigits(codAmountInput || '0')) || 0);
 
     setFormError(null);
     return {
@@ -571,6 +611,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       contentDescription: contentDescription.trim(),
       paymentMethod,
       codAmount: numericCod,
+      shippingFee: computedShippingFee,
       notes: notes.trim(),
       isDraft: forceDraft !== undefined ? forceDraft : !readyForPickup,
     };
@@ -624,7 +665,9 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     );
     setContentDescription(order.contentDescription);
     setPaymentMethod(order.paymentMethod);
-    setCodAmountInput(order.paymentMethod === 'prepaid' ? '0' : String(order.codAmount || ''));
+    setCodAmountInput(
+      isPrepaidPayment(order.paymentMethod) ? '0' : String(order.codAmount || '')
+    );
     setNotes(order.notes);
     setReadyForPickup(!order.isDraft);
     setQueuedOrders((prev) => prev.filter((item) => item.localId !== order.localId));
@@ -636,6 +679,23 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     setQueuedOrders((prev) => prev.filter((item) => item.localId !== localId));
   };
 
+  const isPrepaidSelected = isPrepaidPayment(paymentMethod);
+  const currentNumericCod =
+    paymentMethod === 'cod'
+      ? Math.max(0, parseFloat(normalizeDigits(codAmountInput || '0')) || 0)
+      : 0;
+  const computedShippingFee = priceCalc ? priceCalc.shippingFee : 0;
+  const customerDoorAmount = getCustomerDoorAmount({
+    paymentMethod,
+    codAmount: currentNumericCod,
+    shippingFee: computedShippingFee,
+    totalCodFromServer: priceCalc?.totalCod,
+  });
+  const merchantShippingDeduction = getMerchantShippingDeduction({
+    paymentMethod,
+    shippingFee: computedShippingFee,
+  });
+
   const readyQueuedOrders = useMemo(
     () => queuedOrders.filter((order) => !order.isDraft),
     [queuedOrders]
@@ -646,7 +706,13 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   const totalQueuedCod = useMemo(
     () =>
       queuedOrders.reduce(
-        (sum, order) => sum + (order.paymentMethod === 'prepaid' ? 0 : order.codAmount),
+        (sum, order) =>
+          sum +
+          getCustomerDoorAmount({
+            paymentMethod: order.paymentMethod,
+            codAmount: order.codAmount,
+            shippingFee: order.shippingFee ?? 0,
+          }),
         0
       ),
     [queuedOrders]
@@ -745,7 +811,12 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
         customerPhone: order.customerPhone,
         contentDescription: order.contentDescription,
         paymentMethod: order.paymentMethod,
-        codAmount: order.paymentMethod === 'prepaid' ? 0 : order.codAmount,
+        codAmount: getCustomerDoorAmount({
+          paymentMethod: order.paymentMethod,
+          codAmount: order.codAmount,
+          shippingFee: order.shippingFee ?? 0,
+        }),
+        shippingFee: order.shippingFee,
       }));
       const totalCod = submittedOrders.reduce((s, r) => s + r.codAmount, 0);
 
@@ -1074,6 +1145,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
                       contentDescription: ord.contentDescription,
                       paymentMethod: ord.paymentMethod,
                       codAmount: ord.codAmount,
+                      shippingFee: ord.shippingFee,
                       currencySymbol: activeCurrency,
                       branding,
                     })}
@@ -1432,27 +1504,91 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
           </div>
         </div>
 
-        {/* 6. COD Amount + Quick Preset Chips */}
-        <div className="flex flex-col gap-2">
+        {/* 6. Payment Mode (3 clear options for single_map) + COD Amount */}
+        <div className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between gap-2">
             <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1.5">
               <Wallet className="w-3.5 h-3.5 text-secondary" />
-              <span>المبلغ المطلوب تحصيله (COD)</span>
+              <span>حالة الدفع والمبلغ المطلوب</span>
             </label>
             <span className="text-[11px] font-bold text-secondary">
-              {paymentMethod === 'prepaid' ? 'مدفوع مسبقاً' : `تحصيل كاش (${activeCurrency})`}
+              {getPaymentShortLabel(paymentMethod)}
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+          <div className="grid grid-cols-1 gap-2 bg-surface-container-lowest p-1.5 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setPaymentMethod('cod')}
+              className={`py-2.5 px-3 rounded-lg text-xs font-bold flex items-center justify-between gap-2 border transition-colors text-right ${
+                paymentMethod === 'cod'
+                  ? 'bg-secondary/15 border-secondary text-secondary shadow-sm'
+                  : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Banknote className="w-4 h-4 shrink-0" />
+                <span>كاش عند الاستلام</span>
+              </span>
+              {paymentMethod === 'cod' && <CheckCircle2 className="w-4 h-4 shrink-0" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPaymentMethod('prepaid_customer_shipping');
+                setCodAmountInput('0');
+              }}
+              className={`py-2.5 px-3 rounded-lg text-xs font-bold flex items-center justify-between gap-2 border transition-colors text-right ${
+                paymentMethod === 'prepaid_customer_shipping'
+                  ? 'bg-primary/15 border-primary text-primary shadow-sm'
+                  : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <CreditCard className="w-4 h-4 shrink-0" />
+                <span>مدفوع أونلاين — العميل يدفع الشحن فقط</span>
+              </span>
+              {paymentMethod === 'prepaid_customer_shipping' && (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPaymentMethod('prepaid_full');
+                setCodAmountInput('0');
+              }}
+              className={`py-2.5 px-3 rounded-lg text-xs font-bold flex items-center justify-between gap-2 border transition-colors text-right ${
+                paymentMethod === 'prepaid_full'
+                  ? 'bg-amber-500/15 border-amber-500 text-amber-400 shadow-sm'
+                  : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <BadgeCheck className="w-4 h-4 shrink-0" />
+                <span>مدفوع أونلاين بالكامل — زيرو عند الباب (الشحن على حسابي)</span>
+              </span>
+              {paymentMethod === 'prepaid_full' && (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              )}
+            </button>
+          </div>
+
+          <div
+            className={`grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center transition-opacity ${
+              isPrepaidSelected ? 'opacity-45' : 'opacity-100'
+            }`}
+          >
             <div className="sm:col-span-4 relative flex items-center" dir="ltr">
               <input
                 type="number"
                 inputMode="decimal"
                 min="0"
                 step="any"
-                disabled={paymentMethod === 'prepaid'}
-                value={paymentMethod === 'prepaid' ? '0' : codAmountInput}
+                disabled={isPrepaidSelected}
+                value={isPrepaidSelected ? '0' : codAmountInput}
                 onChange={(e) => {
                   setPaymentMethod('cod');
                   setCodAmountInput(e.target.value);
@@ -1487,24 +1623,6 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
                   </button>
                 );
               })}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setPaymentMethod((prev) => {
-                    const next = prev === 'prepaid' ? 'cod' : 'prepaid';
-                    if (next === 'prepaid') setCodAmountInput('0');
-                    return next;
-                  });
-                }}
-                className={`h-9 px-3 rounded-lg text-xs font-bold transition-colors ${
-                  paymentMethod === 'prepaid'
-                    ? 'bg-primary text-on-primary shadow-sm'
-                    : 'bg-surface-container-high text-on-surface-variant hover:bg-surface-bright'
-                }`}
-              >
-                {paymentMethod === 'prepaid' ? 'مدفوع ✓' : 'مدفوع مسبقاً'}
-              </button>
             </div>
           </div>
         </div>
@@ -1586,9 +1704,15 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
                     </p>
                     <div className="flex flex-wrap items-center gap-2 text-[11px]">
                       <span className="font-telemetry font-bold text-secondary">
-                        {order.paymentMethod === 'prepaid'
-                          ? 'مدفوع مسبقاً'
-                          : `${formatCleanNumber(order.codAmount)} ${activeCurrency}`}
+                        {order.paymentMethod === 'cod'
+                          ? `${formatCleanNumber(order.codAmount)} ${activeCurrency}`
+                          : order.paymentMethod === 'prepaid_customer_shipping'
+                          ? `مدفوع أونلاين — الشحن على العميل${
+                              order.shippingFee
+                                ? ` (${formatCleanNumber(order.shippingFee)} ${activeCurrency})`
+                                : ''
+                            }`
+                          : getPaymentShortLabel(order.paymentMethod)}
                       </span>
                       {order.contentDescription && (
                         <span className="text-on-surface-variant truncate">
@@ -1633,93 +1757,151 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
           </div>
         )}
 
-        {/* Delivery Readiness Toggle */}
-        <div className="space-y-2 pt-1">
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setReadyForPickup(true)}
-              className={`h-10 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-colors ${
-                readyForPickup
-                  ? 'bg-secondary/15 border-secondary text-secondary'
-                  : 'bg-surface-container-lowest border-outline-variant/20 text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span className="truncate">جاهز للاستلام فوراً</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setReadyForPickup(false)}
-              className={`h-10 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-colors ${
-                !readyForPickup
-                  ? 'bg-amber-500/15 border-amber-500 text-amber-400'
-                  : 'bg-surface-container-lowest border-outline-variant/20 text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              <Clock className="w-4 h-4 shrink-0" />
-              <span className="truncate">تجهيز كمسودة (غير جاهز بعد)</span>
-            </button>
-          </div>
-          {!readyForPickup && (
-            <p className="text-[11px] font-semibold text-amber-400">
-              الطلبات المحفوظة كمسودة لن تُرسل للمناديب إلا بعد تحديدها «جاهز للاستلام فوراً».
-            </p>
-          )}
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
-          <button
-            type="button"
-            onClick={() => handleAddAnotherOrder(true)}
-            disabled={submitting}
-            className="h-12 px-4 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-60 sm:flex-1"
-          >
-            <Clock className="w-4 h-4 shrink-0" />
-            <span>حفظ كمسودة</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleAddAnotherOrder(false)}
-            disabled={submitting}
-            className="h-12 px-4 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-60 sm:flex-1"
-          >
-            <Plus className="w-4 h-4 text-secondary shrink-0" />
-            <span>إضافة طلب آخر</span>
-          </button>
-
-          <button
-            type="submit"
-            disabled={submitting}
-            className={`h-12 px-5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md hover:opacity-95 active:scale-[0.99] transition-all disabled:opacity-60 sm:flex-[1.4] ${
-              readyForPickup
-                ? 'bg-secondary text-on-secondary'
-                : 'bg-amber-500 text-slate-950'
-            }`}
-          >
-            {submitting ? (
-              <>
-                <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
-                <span>جاري طلب المندوب...</span>
-              </>
-            ) : !readyForPickup ? (
-              <>
-                <Clock className="w-4 h-4 shrink-0" />
-                <span>تجهيز كمسودة (غير جاهز بعد)</span>
-              </>
-            ) : (
-              <>
-                <Send className="w-4 h-4 shrink-0" />
-                <span>
-                  {totalPendingOrdersCount > 1
-                    ? `اطلب مندوب دليفري الآن (${totalPendingOrdersCount} جاهز)`
-                    : 'اطلب مندوب دليفري الآن'}
+        {/* Sticky Bottom Summary Bar + Readiness Toggle + Actions */}
+        <div className="sticky bottom-16 lg:bottom-0 z-30 -mx-1 px-1 pt-1">
+          <div className="bg-surface-container-high/95 backdrop-blur-md border border-outline-variant/25 rounded-2xl p-3 shadow-2xl space-y-2.5">
+            <div className="grid grid-cols-2 gap-2 text-center">
+              <div
+                className={`rounded-xl py-1.5 px-2 min-w-0 ${
+                  paymentMethod === 'prepaid_full'
+                    ? 'bg-amber-500/10 border border-amber-500/30'
+                    : 'bg-surface-container-low'
+                }`}
+              >
+                <span className="block text-[10px] text-on-surface-variant truncate">
+                  {paymentMethod === 'prepaid_full' ? 'يُخصم من حسابك (شحن)' : 'تكلفة الشحن'}
                 </span>
-              </>
+                <span
+                  className={`font-telemetry text-xs sm:text-sm font-bold whitespace-nowrap ${
+                    paymentMethod === 'prepaid_full' ? 'text-amber-400' : 'text-secondary'
+                  }`}
+                >
+                  {priceLoading
+                    ? '...'
+                    : priceCalc
+                    ? `${formatCleanNumber(computedShippingFee)} ${activeCurrency}`
+                    : '—'}
+                </span>
+              </div>
+
+              <div className="bg-surface-container-low rounded-xl py-1.5 px-2 min-w-0 border border-secondary/30">
+                <span className="block text-[10px] text-on-surface-variant truncate">
+                  المطلوب من العميل
+                </span>
+                <span className="font-telemetry text-xs sm:text-sm font-bold text-on-surface whitespace-nowrap">
+                  {priceLoading
+                    ? '...'
+                    : `${formatCleanNumber(customerDoorAmount)} ${activeCurrency}`}
+                </span>
+              </div>
+            </div>
+
+            {paymentMethod === 'prepaid_full' && (
+              <p className="text-[11px] font-bold text-amber-400 text-center">
+                مدفوع أونلاين بالكامل — المطلوب عند الباب: 0 {activeCurrency} · سيُخصم من حسابك للشحن:{' '}
+                {priceLoading
+                  ? '...'
+                  : `${formatCleanNumber(merchantShippingDeduction)} ${activeCurrency}`}
+              </p>
             )}
-          </button>
+            {paymentMethod === 'prepaid_customer_shipping' && (
+              <p className="text-[11px] font-bold text-primary text-center">
+                قيمة الطلب مدفوعة أونلاين — العميل يدفع الشحن فقط عند الباب:{' '}
+                {priceLoading
+                  ? '...'
+                  : `${formatCleanNumber(computedShippingFee)} ${activeCurrency}`}
+              </p>
+            )}
+
+            {/* Delivery Readiness Toggle */}
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-2 gap-1.5 bg-surface-container-lowest p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setReadyForPickup(true)}
+                  className={`py-2 px-2.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                    readyForPickup
+                      ? 'bg-secondary/20 text-secondary shadow-sm'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">جاهز للاستلام فوراً</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReadyForPickup(false)}
+                  className={`py-2 px-2.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                    !readyForPickup
+                      ? 'bg-amber-500/20 text-amber-400 shadow-sm'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">تجهيز كمسودة (غير جاهز بعد)</span>
+                </button>
+              </div>
+              {!readyForPickup && (
+                <p className="text-[11px] font-semibold text-amber-400 text-center">
+                  الطلبات المحفوظة كمسودة لن تُرسل للمناديب إلا بعد تحديدها «جاهز للاستلام فوراً».
+                </p>
+              )}
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={() => handleAddAnotherOrder(true)}
+                disabled={submitting}
+                className="h-11 px-3.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 sm:flex-1"
+              >
+                <Clock className="w-4 h-4 shrink-0" />
+                <span>حفظ كمسودة</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleAddAnotherOrder(false)}
+                disabled={submitting}
+                className="h-11 px-3.5 rounded-xl bg-surface-container-lowest hover:bg-surface-container border border-outline-variant/30 text-on-surface text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 sm:flex-1"
+              >
+                <Plus className="w-4 h-4 text-secondary shrink-0" />
+                <span>إضافة طلب آخر</span>
+              </button>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className={`h-11 px-5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md hover:opacity-95 active:scale-[0.99] transition-all disabled:opacity-60 sm:flex-[1.5] ${
+                  readyForPickup
+                    ? 'bg-secondary text-on-secondary'
+                    : 'bg-amber-500 text-slate-950'
+                }`}
+              >
+                {submitting ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+                    <span>جاري طلب المندوب...</span>
+                  </>
+                ) : !readyForPickup ? (
+                  <>
+                    <Clock className="w-4 h-4 shrink-0" />
+                    <span>تجهيز كمسودة (غير جاهز بعد)</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-4 h-4 shrink-0" />
+                    <span>
+                      {totalPendingOrdersCount > 1
+                        ? `اطلب مندوب دليفري الآن (${totalPendingOrdersCount} جاهز)`
+                        : 'اطلب مندوب دليفري الآن'}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
         </div>
       </form>
 

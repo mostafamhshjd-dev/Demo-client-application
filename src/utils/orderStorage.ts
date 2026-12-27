@@ -1,5 +1,5 @@
 import { getStoredTenantSlug } from '../services/api';
-import { IntakeType } from '../types/logistics';
+import { IntakeType, PaymentMethod } from '../types/logistics';
 import { normalizePhoneDigits } from './formatters';
 
 function getTenantScopedKey(suffix: string): string {
@@ -193,7 +193,7 @@ export interface SingleOrderDraft {
   serviceId: string;
   weight: number;
   pieces: number;
-  paymentMethod: 'cod' | 'prepaid';
+  paymentMethod: PaymentMethod;
   shipmentValue: string;
   contentDescription: string;
   allowExchange: boolean;
@@ -242,8 +242,9 @@ export interface MultiOrderCartItem {
   serviceId?: string;
   weight: number;
   pieces: number;
-  paymentMethod: 'cod' | 'prepaid';
+  paymentMethod: PaymentMethod;
   codAmount: number;
+  shippingFee?: number;
   contentDescription: string;
   allowExchange: boolean;
   allowOpen: boolean;

@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  CreditCard,
   Edit3,
   Eye,
   IdCard,
@@ -49,6 +50,7 @@ import {
   GeocodeSearchResult,
   GovernorateOption,
   IntakeType,
+  PaymentMethod,
   PriceCalculation,
   QuickOrderDraft,
   ServiceOption,
@@ -63,6 +65,10 @@ import {
   buildBatchSummaryWhatsAppUrl,
   buildCustomerWhatsAppUrl,
   formatCleanNumber,
+  getCustomerDoorAmount,
+  getMerchantShippingDeduction,
+  getPaymentShortLabel,
+  isPrepaidPayment,
   mergeFullAddress,
   normalizePhoneDigits,
 } from '../utils/formatters';
@@ -139,7 +145,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     () => initialDraft?.weight ?? initialDefaults.weight ?? 1
   );
   const [pieces, setPieces] = useState<number>(() => initialDraft?.pieces ?? 1);
-  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'prepaid'>(
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
     () => initialDraft?.paymentMethod || 'cod'
   );
   const [shipmentValue, setShipmentValue] = useState(() => initialDraft?.shipmentValue || '');
@@ -208,7 +214,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     area: string;
     fullAddress: string;
     contentDescription: string;
-    paymentMethod: 'cod' | 'prepaid';
+    paymentMethod: PaymentMethod;
     codAmount: number;
     shippingFee: number;
     totalCod: number;
@@ -225,7 +231,8 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       customerName: string;
       customerPhone: string;
       codAmount: number;
-      paymentMethod: 'cod' | 'prepaid';
+      shippingFee?: number;
+      paymentMethod: PaymentMethod;
       contentDescription: string;
     }>;
     failed: Array<{ customerName: string; error: string }>;
@@ -965,22 +972,57 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     }
   };
 
-  const numericCod = paymentMethod === 'cod' ? parseFloat(normalizePhoneDigits(shipmentValue || '0')) || 0 : 0;
+  const isPrepaidSelected = isPrepaidPayment(paymentMethod);
+  const numericCod =
+    paymentMethod === 'cod' ? parseFloat(normalizePhoneDigits(shipmentValue || '0')) || 0 : 0;
   const computedShippingFee = priceCalc ? priceCalc.shippingFee : 0;
-  const computedNetAmount = priceCalc ? priceCalc.netAmount : numericCod;
   const computedTotalCod = priceCalc
     ? priceCalc.totalCod
     : numericCod + computedShippingFee;
+  const customerDoorAmount = isSingleMap
+    ? getCustomerDoorAmount({
+        paymentMethod,
+        codAmount: numericCod,
+        shippingFee: computedShippingFee,
+        totalCodFromServer: priceCalc?.totalCod,
+      })
+    : computedTotalCod;
+  const merchantShippingDeduction = isSingleMap
+    ? getMerchantShippingDeduction({
+        paymentMethod,
+        shippingFee: computedShippingFee,
+      })
+    : 0;
+  const computedNetAmount = isSingleMap
+    ? paymentMethod === 'prepaid_full'
+      ? -merchantShippingDeduction
+      : paymentMethod === 'prepaid_customer_shipping'
+      ? 0
+      : priceCalc
+      ? priceCalc.netAmount
+      : numericCod
+    : priceCalc
+    ? priceCalc.netAmount
+    : numericCod;
   const pricingError =
     priceCalc && priceCalc.found === false && priceCalc.error ? priceCalc.error : null;
 
   const totalCartCod = useMemo(
     () =>
-      cartItems.reduce(
-        (sum, item) => sum + (item.paymentMethod === 'prepaid' ? 0 : item.codAmount),
-        0
-      ),
-    [cartItems]
+      cartItems.reduce((sum, item) => {
+        if (isSingleMap) {
+          return (
+            sum +
+            getCustomerDoorAmount({
+              paymentMethod: item.paymentMethod,
+              codAmount: item.codAmount,
+              shippingFee: item.shippingFee ?? 0,
+            })
+          );
+        }
+        return sum + (isPrepaidPayment(item.paymentMethod) ? 0 : item.codAmount);
+      }, 0),
+    [cartItems, isSingleMap]
   );
 
   const areaNameById = useMemo(
@@ -1088,6 +1130,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       pieces,
       paymentMethod,
       codAmount: numericCod,
+      shippingFee: computedShippingFee,
       contentDescription: contentDescription.trim(),
       allowExchange,
       allowOpen,
@@ -1164,7 +1207,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     setWeight(item.weight);
     setPieces(item.pieces);
     setPaymentMethod(item.paymentMethod);
-    setShipmentValue(item.paymentMethod === 'prepaid' ? '0' : String(item.codAmount || ''));
+    setShipmentValue(isPrepaidPayment(item.paymentMethod) ? '0' : String(item.codAmount || ''));
     setContentDescription(item.contentDescription);
     setAllowExchange(item.allowExchange);
     setAllowOpen(item.allowOpen);
@@ -1196,7 +1239,8 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       customerName: string;
       customerPhone: string;
       codAmount: number;
-      paymentMethod: 'cod' | 'prepaid';
+      shippingFee?: number;
+      paymentMethod: PaymentMethod;
       contentDescription: string;
     }> = [];
     const failed: Array<{ customerName: string; error: string }> = [];
@@ -1219,18 +1263,25 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             lng: it.lng,
             contentDescription: it.contentDescription,
             paymentMethod: it.paymentMethod,
-            codAmount: it.paymentMethod === 'prepaid' ? 0 : it.codAmount,
+            codAmount: isPrepaidPayment(it.paymentMethod) ? 0 : it.codAmount,
+            shippingFee: it.shippingFee,
             notes: it.notes,
           }));
           const batchRes = await submitQuickOrderBatch(quickDrafts);
           summaryText = batchRes.batchesSummary?.message || batchRes.message;
           itemsToSend.forEach((it, idx) => {
             const awb = batchRes.trackingNumbers[idx] || '';
+            const doorAmount = getCustomerDoorAmount({
+              paymentMethod: it.paymentMethod,
+              codAmount: it.codAmount,
+              shippingFee: it.shippingFee ?? 0,
+            });
             succeeded.push({
               trackingNumber: awb || `#${idx + 1}`,
               customerName: it.customerName,
               customerPhone: it.customerPhone,
-              codAmount: it.paymentMethod === 'prepaid' ? 0 : it.codAmount,
+              codAmount: doorAmount,
+              shippingFee: it.shippingFee,
               paymentMethod: it.paymentMethod,
               contentDescription: it.contentDescription,
             });
@@ -1288,13 +1339,23 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             intake_type: isSingleMap ? 'pickup' : item.intakeType,
             weight: item.weight,
             pieces: item.pieces,
-            shipment_value: item.paymentMethod === 'prepaid' ? 0 : item.codAmount,
+            shipment_value: isPrepaidPayment(item.paymentMethod) ? 0 : item.codAmount,
             service_id: item.serviceId || undefined,
             content_description: item.contentDescription || undefined,
             allow_exchange: item.allowExchange ? 1 : 0,
             allow_open: item.allowOpen ? 1 : 0,
             notes: item.notes || undefined,
           };
+          if (isSingleMap) {
+            const isPrepaidItem = isPrepaidPayment(item.paymentMethod);
+            const merchantPays = item.paymentMethod === 'prepaid_full';
+            payload.cod_amount = isPrepaidItem ? 0 : item.codAmount;
+            payload.payment_method = item.paymentMethod;
+            payload.is_prepaid = isPrepaidItem ? 1 : 0;
+            payload.shipping_payer = merchantPays ? 'merchant' : 'customer';
+            payload.merchant_pays_shipping = merchantPays ? 1 : 0;
+            payload.collect_shipping_from_customer = merchantPays ? 0 : 1;
+          }
           if (typeof item.lat === 'number' && typeof item.lng === 'number') {
             payload.dest_lat = item.lat;
             payload.dest_lng = item.lng;
@@ -1310,7 +1371,16 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             trackingNumber: res.trackingNumber,
             customerName: item.customerName,
             customerPhone: item.customerPhone,
-            codAmount: item.paymentMethod === 'prepaid' ? 0 : item.codAmount,
+            codAmount: isSingleMap
+              ? getCustomerDoorAmount({
+                  paymentMethod: item.paymentMethod,
+                  codAmount: item.codAmount,
+                  shippingFee: item.shippingFee ?? 0,
+                })
+              : isPrepaidPayment(item.paymentMethod)
+              ? 0
+              : item.codAmount,
+            shippingFee: item.shippingFee,
             paymentMethod: item.paymentMethod,
             contentDescription: item.contentDescription,
           });
@@ -1427,13 +1497,23 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         intake_type: isSingleMap ? 'pickup' : item.intakeType,
         weight: item.weight,
         pieces: item.pieces,
-        shipment_value: item.paymentMethod === 'prepaid' ? 0 : item.codAmount,
+        shipment_value: isPrepaidPayment(item.paymentMethod) ? 0 : item.codAmount,
         service_id: item.serviceId || undefined,
         content_description: item.contentDescription || undefined,
         allow_exchange: item.allowExchange ? 1 : 0,
         allow_open: item.allowOpen ? 1 : 0,
         notes: item.notes || undefined,
       };
+      if (isSingleMap) {
+        const isPrepaidItem = isPrepaidPayment(item.paymentMethod);
+        const merchantPays = item.paymentMethod === 'prepaid_full';
+        payload.cod_amount = isPrepaidItem ? 0 : item.codAmount;
+        payload.payment_method = item.paymentMethod;
+        payload.is_prepaid = isPrepaidItem ? 1 : 0;
+        payload.shipping_payer = merchantPays ? 'merchant' : 'customer';
+        payload.merchant_pays_shipping = merchantPays ? 1 : 0;
+        payload.collect_shipping_from_customer = merchantPays ? 0 : 1;
+      }
 
       if (typeof item.lat === 'number' && typeof item.lng === 'number') {
         payload.dest_lat = item.lat;
@@ -1482,7 +1562,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         paymentMethod: item.paymentMethod,
         codAmount: item.codAmount,
         shippingFee: computedShippingFee,
-        totalCod: computedTotalCod,
+        totalCod: isSingleMap ? customerDoorAmount : computedTotalCod,
         weight: item.weight,
         pieces: item.pieces,
         allowExchange: item.allowExchange,
@@ -1590,6 +1670,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                 contentDescription: lastCreatedBanner.contentDescription,
                 paymentMethod: lastCreatedBanner.paymentMethod,
                 codAmount: lastCreatedBanner.totalCod,
+                shippingFee: lastCreatedBanner.shippingFee,
                 currencySymbol: activeCurrency,
                 branding,
               })}
@@ -1670,6 +1751,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                     contentDescription: row.contentDescription,
                     paymentMethod: row.paymentMethod,
                     codAmount: row.codAmount,
+                    shippingFee: row.shippingFee,
                     currencySymbol: activeCurrency,
                     branding,
                   })}
@@ -1777,7 +1859,15 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                   </p>
                   <div className="flex flex-wrap items-center gap-2 text-[11px]">
                     <span className="font-telemetry font-bold text-secondary">
-                      {item.paymentMethod === 'prepaid'
+                      {isSingleMap
+                        ? item.paymentMethod === 'cod'
+                          ? `كاش: ${formatCleanNumber(item.codAmount)} ${activeCurrency}`
+                          : item.paymentMethod === 'prepaid_customer_shipping'
+                          ? `مدفوع أونلاين — الشحن على العميل${
+                              item.shippingFee ? ` (${formatCleanNumber(item.shippingFee)} ${activeCurrency})` : ''
+                            }`
+                          : getPaymentShortLabel(item.paymentMethod)
+                        : isPrepaidPayment(item.paymentMethod)
                         ? 'مدفوع مسبقاً'
                         : `${formatCleanNumber(item.codAmount)} ${activeCurrency}`}
                     </span>
@@ -2416,39 +2506,103 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 
             {/* Payment Mode Switcher */}
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-semibold text-on-surface-variant">طريقة التحصيل</span>
-              <div className="grid grid-cols-2 gap-2 bg-surface-container-lowest p-1 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('cod')}
-                  className={`py-2.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-                    paymentMethod === 'cod'
-                      ? 'bg-surface-container-high text-secondary shadow-sm'
-                      : 'text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  <Banknote className="w-4 h-4 shrink-0" />
-                  <span className="truncate">دفع عند الاستلام (COD)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('prepaid')}
-                  className={`py-2.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-                    paymentMethod === 'prepaid'
-                      ? 'bg-surface-container-high text-secondary shadow-sm'
-                      : 'text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  <BadgeCheck className="w-4 h-4 shrink-0" />
-                  <span className="truncate">مدفوع مسبقاً (0 {activeCurrency})</span>
-                </button>
-              </div>
+              <span className="text-xs font-semibold text-on-surface-variant">
+                {isSingleMap ? 'حالة الدفع' : 'طريقة التحصيل'}
+              </span>
+              {isSingleMap ? (
+                <div className="grid grid-cols-1 gap-2 bg-surface-container-lowest p-1.5 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('cod')}
+                    className={`py-2.5 px-3 rounded-lg text-xs font-bold flex items-center justify-between gap-2 border transition-colors text-right ${
+                      paymentMethod === 'cod'
+                        ? 'bg-secondary/15 border-secondary text-secondary shadow-sm'
+                        : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Banknote className="w-4 h-4 shrink-0" />
+                      <span>كاش عند الاستلام</span>
+                    </span>
+                    {paymentMethod === 'cod' && <CheckCircle2 className="w-4 h-4 shrink-0" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentMethod('prepaid_customer_shipping');
+                      setShipmentValue('0');
+                    }}
+                    className={`py-2.5 px-3 rounded-lg text-xs font-bold flex items-center justify-between gap-2 border transition-colors text-right ${
+                      paymentMethod === 'prepaid_customer_shipping'
+                        ? 'bg-primary/15 border-primary text-primary shadow-sm'
+                        : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <CreditCard className="w-4 h-4 shrink-0" />
+                      <span>مدفوع أونلاين — العميل يدفع الشحن فقط</span>
+                    </span>
+                    {paymentMethod === 'prepaid_customer_shipping' && (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentMethod('prepaid_full');
+                      setShipmentValue('0');
+                    }}
+                    className={`py-2.5 px-3 rounded-lg text-xs font-bold flex items-center justify-between gap-2 border transition-colors text-right ${
+                      paymentMethod === 'prepaid_full'
+                        ? 'bg-amber-500/15 border-amber-500 text-amber-400 shadow-sm'
+                        : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <BadgeCheck className="w-4 h-4 shrink-0" />
+                      <span>مدفوع أونلاين بالكامل — زيرو عند الباب (الشحن على حسابي)</span>
+                    </span>
+                    {paymentMethod === 'prepaid_full' && (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    )}
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2 bg-surface-container-lowest p-1 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('cod')}
+                    className={`py-2.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                      paymentMethod === 'cod'
+                        ? 'bg-surface-container-high text-secondary shadow-sm'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    <Banknote className="w-4 h-4 shrink-0" />
+                    <span className="truncate">دفع عند الاستلام (COD)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('prepaid')}
+                    className={`py-2.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                      paymentMethod === 'prepaid'
+                        ? 'bg-surface-container-high text-secondary shadow-sm'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    <BadgeCheck className="w-4 h-4 shrink-0" />
+                    <span className="truncate">مدفوع مسبقاً (0 {activeCurrency})</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* COD Amount Input + Smart Price Chips */}
             <div
               className={`flex flex-col gap-1.5 transition-opacity duration-200 ${
-                paymentMethod === 'prepaid' ? 'opacity-40 pointer-events-none' : 'opacity-100'
+                isPrepaidSelected ? 'opacity-40 pointer-events-none' : 'opacity-100'
               }`}
             >
               <label className="text-xs font-semibold text-on-surface-variant">
@@ -2576,32 +2730,102 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         {/* Sticky Bottom Summary Bar: (تكلفة الشحن | صافي التاجر | إجمالي COD) + (+ أضف للسلة | إصدار الآن) */}
         <div className="lg:col-span-12 sticky bottom-16 lg:bottom-0 z-30 -mx-1 px-1 pt-1">
           <div className="bg-surface-container-high/95 backdrop-blur-md border border-outline-variant/25 rounded-2xl p-3 shadow-2xl space-y-2.5">
-            <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="bg-surface-container-low rounded-xl py-1.5 px-2 min-w-0">
-                <span className="block text-[10px] text-on-surface-variant truncate">تكلفة الشحن</span>
-                <span className="font-telemetry text-xs sm:text-sm font-bold text-secondary whitespace-nowrap">
-                  {priceLoading
-                    ? '...'
-                    : priceCalc
-                    ? `${formatCleanNumber(computedShippingFee)} ${activeCurrency}`
-                    : '—'}
-                </span>
-              </div>
+            {isSingleMap ? (
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div
+                    className={`rounded-xl py-1.5 px-2 min-w-0 ${
+                      paymentMethod === 'prepaid_full'
+                        ? 'bg-amber-500/10 border border-amber-500/30'
+                        : 'bg-surface-container-low'
+                    }`}
+                  >
+                    <span className="block text-[10px] text-on-surface-variant truncate">
+                      {paymentMethod === 'prepaid_full' ? 'يُخصم من حسابك (شحن)' : 'تكلفة الشحن'}
+                    </span>
+                    <span
+                      className={`font-telemetry text-xs sm:text-sm font-bold whitespace-nowrap ${
+                        paymentMethod === 'prepaid_full' ? 'text-amber-400' : 'text-secondary'
+                      }`}
+                    >
+                      {priceLoading
+                        ? '...'
+                        : priceCalc
+                        ? `${formatCleanNumber(computedShippingFee)} ${activeCurrency}`
+                        : '—'}
+                    </span>
+                  </div>
 
-              <div className="bg-surface-container-low rounded-xl py-1.5 px-2 min-w-0">
-                <span className="block text-[10px] text-on-surface-variant truncate">صافي التاجر</span>
-                <span className="font-telemetry text-xs sm:text-sm font-bold text-primary whitespace-nowrap">
-                  {priceLoading ? '...' : `${formatCleanNumber(computedNetAmount)} ${activeCurrency}`}
-                </span>
-              </div>
+                  <div className="bg-surface-container-low rounded-xl py-1.5 px-2 min-w-0">
+                    <span className="block text-[10px] text-on-surface-variant truncate">
+                      صافي التاجر
+                    </span>
+                    <span
+                      className={`font-telemetry text-xs sm:text-sm font-bold whitespace-nowrap ${
+                        paymentMethod === 'prepaid_full' && merchantShippingDeduction > 0
+                          ? 'text-error'
+                          : 'text-primary'
+                      }`}
+                    >
+                      {priceLoading
+                        ? '...'
+                        : `${formatCleanNumber(computedNetAmount)} ${activeCurrency}`}
+                    </span>
+                  </div>
 
-              <div className="bg-surface-container-low rounded-xl py-1.5 px-2 min-w-0">
-                <span className="block text-[10px] text-on-surface-variant truncate">إجمالي COD</span>
-                <span className="font-telemetry text-xs sm:text-sm font-bold text-on-surface whitespace-nowrap">
-                  {priceLoading ? '...' : `${formatCleanNumber(computedTotalCod)} ${activeCurrency}`}
-                </span>
+                  <div className="bg-surface-container-low rounded-xl py-1.5 px-2 min-w-0 border border-secondary/30">
+                    <span className="block text-[10px] text-on-surface-variant truncate">
+                      المطلوب من العميل
+                    </span>
+                    <span className="font-telemetry text-xs sm:text-sm font-bold text-on-surface whitespace-nowrap">
+                      {priceLoading
+                        ? '...'
+                        : `${formatCleanNumber(customerDoorAmount)} ${activeCurrency}`}
+                    </span>
+                  </div>
+                </div>
+
+                {paymentMethod === 'prepaid_full' && (
+                  <p className="text-[11px] font-bold text-amber-400 text-center">
+                    مدفوع أونلاين بالكامل — المطلوب عند الباب: 0 {activeCurrency} · سيُخصم من حسابك للشحن:{' '}
+                    {priceLoading ? '...' : `${formatCleanNumber(merchantShippingDeduction)} ${activeCurrency}`}
+                  </p>
+                )}
+                {paymentMethod === 'prepaid_customer_shipping' && (
+                  <p className="text-[11px] font-bold text-primary text-center">
+                    قيمة الطلب مدفوعة أونلاين — العميل يدفع الشحن فقط عند الباب:{' '}
+                    {priceLoading ? '...' : `${formatCleanNumber(computedShippingFee)} ${activeCurrency}`}
+                  </p>
+                )}
               </div>
-            </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="bg-surface-container-low rounded-xl py-1.5 px-2 min-w-0">
+                  <span className="block text-[10px] text-on-surface-variant truncate">تكلفة الشحن</span>
+                  <span className="font-telemetry text-xs sm:text-sm font-bold text-secondary whitespace-nowrap">
+                    {priceLoading
+                      ? '...'
+                      : priceCalc
+                      ? `${formatCleanNumber(computedShippingFee)} ${activeCurrency}`
+                      : '—'}
+                  </span>
+                </div>
+
+                <div className="bg-surface-container-low rounded-xl py-1.5 px-2 min-w-0">
+                  <span className="block text-[10px] text-on-surface-variant truncate">صافي التاجر</span>
+                  <span className="font-telemetry text-xs sm:text-sm font-bold text-primary whitespace-nowrap">
+                    {priceLoading ? '...' : `${formatCleanNumber(computedNetAmount)} ${activeCurrency}`}
+                  </span>
+                </div>
+
+                <div className="bg-surface-container-low rounded-xl py-1.5 px-2 min-w-0">
+                  <span className="block text-[10px] text-on-surface-variant truncate">إجمالي COD</span>
+                  <span className="font-telemetry text-xs sm:text-sm font-bold text-on-surface whitespace-nowrap">
+                    {priceLoading ? '...' : `${formatCleanNumber(computedTotalCod)} ${activeCurrency}`}
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* Delivery Readiness Toggle (only in single_map delivery mode) */}
             {isSingleMap && (
