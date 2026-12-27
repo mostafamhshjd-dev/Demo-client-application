@@ -2942,22 +2942,27 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
           defaultGovernorateId={governorateId}
           defaultAreaId={areaId}
           currencySymbol={activeCurrency}
+          isSingleMap={isSingleMap}
           onClose={() => setBulkModalOpen(false)}
-          onAddAllToCart={(bulkItems) => {
+          onAddAllToCart={(bulkItems, keepOpen) => {
             const mapped = toCartItemsFromBulk(bulkItems);
             setCartItems((prev) => [...prev, ...mapped]);
-            setBulkModalOpen(false);
+            if (!keepOpen) {
+              setBulkModalOpen(false);
+              window.setTimeout(() => {
+                document.getElementById('multi-order-cart-panel')?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'center',
+                });
+              }, 80);
+            }
             onShowToast(`تمت إضافة ${mapped.length} طلبات للسلة`);
-            window.setTimeout(() => {
-              document.getElementById('multi-order-cart-panel')?.scrollIntoView({
-                behavior: 'smooth',
-                block: 'center',
-              });
-            }, 80);
           }}
-          onSubmitAllNow={(bulkItems) => {
+          onSubmitAllNow={(bulkItems, keepOpen) => {
             const mapped = toCartItemsFromBulk(bulkItems);
-            setBulkModalOpen(false);
+            if (!keepOpen) {
+              setBulkModalOpen(false);
+            }
             void executeBatchSubmission(mapped);
           }}
         />

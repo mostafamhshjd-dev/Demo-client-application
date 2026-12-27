@@ -2349,16 +2349,21 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
           defaultGovernorateId={governorateId}
           defaultAreaId={areaId}
           currencySymbol={activeCurrency}
+          isSingleMap={true}
           onClose={() => setBulkModalOpen(false)}
-          onAddAllToCart={(bulkItems) => {
+          onAddAllToCart={(bulkItems, keepOpen) => {
             const drafts = toQuickDraftsFromBulk(bulkItems);
             setQueuedOrders((prev) => [...prev, ...drafts]);
-            setBulkModalOpen(false);
+            if (!keepOpen) {
+              setBulkModalOpen(false);
+            }
             onShowToast(`تمت إضافة ${drafts.length} طلبات للسلة`);
           }}
-          onSubmitAllNow={(bulkItems) => {
+          onSubmitAllNow={(bulkItems, keepOpen) => {
             const drafts = toQuickDraftsFromBulk(bulkItems);
-            setBulkModalOpen(false);
+            if (!keepOpen) {
+              setBulkModalOpen(false);
+            }
             void sendOrdersBatch(drafts, false);
           }}
         />
