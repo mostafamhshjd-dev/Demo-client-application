@@ -11,7 +11,11 @@ import {
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CLIENT_POLL_MS } from '../config/polling';
+import {
+  CLIENT_POLL_MS,
+  SINGLE_MAP_LIVE_POLL_MS,
+  SINGLE_MAP_LIVE_POLL_SECONDS,
+} from '../config/polling';
 import { useRefreshCooldown } from '../hooks/useRefreshCooldown';
 import { useSolarMapTheme } from '../hooks/useSolarMapTheme';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
@@ -22,9 +26,14 @@ import {
   getStoredCurrencySymbol,
   trackShipmentByNumber,
 } from '../services/api';
-import { LiveMapCourier, Shipment, TrackResponse } from '../types/logistics';
+import { BranchMode, LiveMapCourier, Shipment, TrackResponse } from '../types/logistics';
+import { computeSingleMapFinancials, formatCleanNumber } from '../utils/formatters';
 import { ClusterableItem, ClusterSpiderfyController } from '../utils/leafletCluster';
-import { attachEsriWithOsmFallback } from '../utils/leafletTiles';
+import {
+  attachDualBaseLayers,
+  attachEsriWithOsmFallback,
+  BaseMapStyle,
+} from '../utils/leafletTiles';
 import {
   createLiveCourierIcon,
   createShipmentPinIcon,
@@ -37,6 +46,7 @@ interface LiveFleetMapScreenProps {
   recentShipments: Shipment[];
   initialTrackingNumber?: string;
   currencySymbol?: string;
+  branchMode?: BranchMode;
   onShowToast: (msg: string) => void;
 }
 
@@ -56,8 +66,10 @@ export const LiveFleetMapScreen: React.FC<LiveFleetMapScreenProps> = ({
   recentShipments,
   initialTrackingNumber,
   currencySymbol,
+  branchMode,
   onShowToast,
 }) => {
+  const isSingleMap = branchMode === 'single_map';
   const activeCurrency = currencySymbol || getStoredCurrencySymbol();
 
   const [trackingQuery, setTrackingQuery] = useState(
@@ -73,9 +85,11 @@ export const LiveFleetMapScreen: React.FC<LiveFleetMapScreenProps> = ({
   const [mapLoading, setMapLoading] = useState(true);
   const [mapError, setMapError] = useState<string | null>(null);
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState<string>('');
+  const [mapStyle, setMapStyle] = useState<BaseMapStyle>('streets');
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
+  const layerControllerRef = useRef<{ setStyle: (style: BaseMapStyle) => void; detach: () => void } | null>(null);
   const clusterControllerRef = useRef<ClusterSpiderfyController | null>(null);
   const hasFittedBoundsRef = useRef(false);
 
@@ -188,12 +202,26 @@ export const LiveFleetMapScreen: React.FC<LiveFleetMapScreenProps> = ({
     void loadLiveMap(false);
   }, [loadLiveMap]);
 
+  const hasActiveFleetActivity = useMemo(() => {
+    if (couriers.length > 0) return true;
+    return allShipments.some(
+      (s) =>
+        ![8, 9, 10, 11, 12, 13, 14].includes(s.statusId) &&
+        s.statusKey !== 'delivered' &&
+        s.statusKey !== 'returned' &&
+        s.statusKey !== 'cancelled'
+    );
+  }, [couriers.length, allShipments]);
+
+  const activePollMs =
+    isSingleMap && hasActiveFleetActivity ? SINGLE_MAP_LIVE_POLL_MS : CLIENT_POLL_MS;
+
   // Visibility-aware polling (stops completely when document.hidden === true)
   useVisibilityPolling({
     enabled: true,
     onPoll: () => loadLiveMap(true),
     lastFetchAtRef,
-    intervalMs: CLIENT_POLL_MS,
+    intervalMs: activePollMs,
   });
 
   const handleTrack = useCallback(
@@ -258,7 +286,14 @@ export const LiveFleetMapScreen: React.FC<LiveFleetMapScreenProps> = ({
       attributionControl: false,
     });
 
-    const detachTiles = attachEsriWithOsmFallback(map);
+    let detachTiles: () => void;
+    if (isSingleMap) {
+      const controller = attachDualBaseLayers(map, 'streets');
+      layerControllerRef.current = controller;
+      detachTiles = controller.detach;
+    } else {
+      detachTiles = attachEsriWithOsmFallback(map);
+    }
     const clusterController = new ClusterSpiderfyController(map);
 
     mapInstanceRef.current = map;
@@ -274,10 +309,15 @@ export const LiveFleetMapScreen: React.FC<LiveFleetMapScreenProps> = ({
       detachTiles();
       map.remove();
       mapInstanceRef.current = null;
+      layerControllerRef.current = null;
       clusterControllerRef.current = null;
       hasFittedBoundsRef.current = false;
     };
-  }, []);
+  }, [isSingleMap]);
+
+  useEffect(() => {
+    layerControllerRef.current?.setStyle(mapStyle);
+  }, [mapStyle]);
 
   const mappedShipments = useMemo(() => {
     return allShipments.filter(
@@ -325,7 +365,7 @@ export const LiveFleetMapScreen: React.FC<LiveFleetMapScreenProps> = ({
         : '';
 
       const popupHtml = `
-        <div style="min-width:185px;">
+        <div dir="rtl" style="min-width:185px;text-align:right;font-family:'Cairo','Tajawal',system-ui,sans-serif;">
           <div style="font-weight:800;font-size:13px;margin-bottom:4px;">🛵 ${escapeHtml(courier.name)}</div>
           <div style="font-size:11px;color:#38bdf8;font-weight:700;">
             معه ${courier.shipmentsCount} شحنة نشطة
@@ -362,8 +402,12 @@ export const LiveFleetMapScreen: React.FC<LiveFleetMapScreenProps> = ({
       const isLivePin = s.mapLocation?.mode === 'live' && (s.statusId === 2 || s.statusId === 3);
       const shipCurr = s.currencySymbol || activeCurrency;
 
+      const shipDisplayAmount = isSingleMap
+        ? computeSingleMapFinancials(s).totalDue
+        : s.totalAmount;
+
       const popupHtml = `
-        <div style="min-width:190px;">
+        <div dir="rtl" style="min-width:190px;text-align:right;font-family:'Cairo','Tajawal',system-ui,sans-serif;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
             <span style="font-family:monospace;font-weight:800;font-size:12px;color:#38bdf8;" dir="ltr">${escapeHtml(
               s.trackingNumber
@@ -381,7 +425,7 @@ export const LiveFleetMapScreen: React.FC<LiveFleetMapScreenProps> = ({
               : ''
           }
           <div style="font-size:11px;font-weight:700;margin-top:4px;color:#4edea3;" dir="ltr">
-            ${s.totalAmount.toLocaleString('en-US')} ${escapeHtml(shipCurr)}
+            ${formatCleanNumber(shipDisplayAmount)} ${escapeHtml(shipCurr)}
           </div>
           ${
             s.courierName
@@ -545,6 +589,11 @@ export const LiveFleetMapScreen: React.FC<LiveFleetMapScreenProps> = ({
               · {lastUpdatedLabel}
             </span>
           )}
+          {isSingleMap && hasActiveFleetActivity && (
+            <span className="text-[11px] font-semibold text-secondary">
+              · تحديث كل {SINGLE_MAP_LIVE_POLL_SECONDS} ث
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -581,10 +630,10 @@ export const LiveFleetMapScreen: React.FC<LiveFleetMapScreenProps> = ({
         </div>
       )}
 
-      {/* Upgraded Esri ArcGIS + OSM Fallback Map Canvas with Solar Day/Night */}
+      {/* Upgraded Esri ArcGIS + OSM Fallback + Satellite Map Canvas */}
       <div
         className={`relative z-0 isolate w-full rounded-2xl overflow-hidden bg-surface-container-lowest shadow-2xl border border-outline-variant/15 ${
-          solarTheme.isNight ? 'map-solar-night' : ''
+          solarTheme.isNight && mapStyle === 'streets' ? 'map-solar-night' : ''
         }`}
       >
         <div
@@ -594,9 +643,41 @@ export const LiveFleetMapScreen: React.FC<LiveFleetMapScreenProps> = ({
         />
 
         {/* Independent Solar Day/Night Badge */}
-        <div className="absolute top-2.5 right-2.5 z-20 pointer-events-none px-2.5 py-1 rounded-lg bg-surface-container-lowest/90 border border-outline-variant/30 text-[11px] font-bold text-on-surface shadow-md backdrop-blur-xs">
-          {solarTheme.label}
+        <div className="absolute top-2.5 right-2.5 z-[400] pointer-events-none px-2.5 py-1 rounded-lg bg-surface-container-lowest/90 border border-outline-variant/30 text-[11px] font-bold text-on-surface shadow-md backdrop-blur-xs">
+          {mapStyle === 'satellite' ? 'قمر صناعي' : solarTheme.label}
         </div>
+
+        {/* Streets / Satellite Switcher (single_map) */}
+        {isSingleMap && (
+          <div
+            className="absolute bottom-2.5 right-2.5 z-[400] inline-flex items-center gap-1 p-1 rounded-lg bg-surface-container-lowest/92 border border-outline-variant/30 shadow-md"
+            role="group"
+            aria-label="نوع خريطة الأسطول"
+          >
+            <button
+              type="button"
+              onClick={() => setMapStyle('streets')}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                mapStyle === 'streets'
+                  ? 'bg-secondary text-on-secondary'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              الشوارع
+            </button>
+            <button
+              type="button"
+              onClick={() => setMapStyle('satellite')}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                mapStyle === 'satellite'
+                  ? 'bg-secondary text-on-secondary'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              قمر صناعي
+            </button>
+          </div>
+        )}
 
         {mapLoading && couriers.length === 0 && mappedShipments.length === 0 && (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-surface-container-lowest/80 pointer-events-none">

@@ -60,7 +60,11 @@ import {
   formatMerchantStatusLabel,
   formatTimelineDateTime,
 } from '../utils/formatters';
-import { attachEsriWithOsmFallback } from '../utils/leafletTiles';
+import {
+  attachDualBaseLayers,
+  attachEsriWithOsmFallback,
+  BaseMapStyle,
+} from '../utils/leafletTiles';
 import { createShipmentPinIcon, getShipmentPinVisual } from '../utils/mapMarkers';
 import { formatTelHref, formatWhatsAppHref } from '../utils/phone';
 import { AnimatedAvatar } from './AnimatedAvatar';
@@ -88,6 +92,7 @@ interface ShipmentLeafletCanvasProps {
   courierPhone?: string;
   zoom?: number;
   className?: string;
+  enableLayerToggle?: boolean;
 }
 
 const ShipmentLeafletCanvas: React.FC<ShipmentLeafletCanvasProps> = ({
@@ -102,10 +107,13 @@ const ShipmentLeafletCanvas: React.FC<ShipmentLeafletCanvasProps> = ({
   courierPhone,
   zoom = 14,
   className = 'w-full h-56',
+  enableLayerToggle = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
+  const layerControllerRef = useRef<{ setStyle: (style: BaseMapStyle) => void; detach: () => void } | null>(null);
+  const [mapStyle, setMapStyle] = useState<BaseMapStyle>('streets');
   const solarTheme = useSolarMapTheme(lat, lng);
 
   useEffect(() => {
@@ -119,7 +127,14 @@ const ShipmentLeafletCanvas: React.FC<ShipmentLeafletCanvasProps> = ({
       attributionControl: false,
     });
 
-    const detachTiles = attachEsriWithOsmFallback(map);
+    let detachTiles: () => void;
+    if (enableLayerToggle) {
+      const controller = attachDualBaseLayers(map, 'streets');
+      layerControllerRef.current = controller;
+      detachTiles = controller.detach;
+    } else {
+      detachTiles = attachEsriWithOsmFallback(map);
+    }
 
     mapRef.current = map;
 
@@ -142,8 +157,13 @@ const ShipmentLeafletCanvas: React.FC<ShipmentLeafletCanvasProps> = ({
       map.remove();
       mapRef.current = null;
       markerRef.current = null;
+      layerControllerRef.current = null;
     };
-  }, []);
+  }, [enableLayerToggle]);
+
+  useEffect(() => {
+    layerControllerRef.current?.setStyle(mapStyle);
+  }, [mapStyle]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -196,12 +216,44 @@ const ShipmentLeafletCanvas: React.FC<ShipmentLeafletCanvasProps> = ({
 
   return (
     <div
-      className={`relative w-full h-full ${solarTheme.isNight ? 'map-solar-night' : ''}`}
+      className={`relative w-full h-full ${
+        solarTheme.isNight && mapStyle === 'streets' ? 'map-solar-night' : ''
+      }`}
     >
       <div ref={containerRef} className={className} />
       <div className="absolute top-2.5 right-2.5 z-[400] pointer-events-none px-2 py-0.5 rounded-md bg-surface-container-lowest/90 border border-outline-variant/30 text-[10px] font-bold text-on-surface shadow-md">
-        {solarTheme.label}
+        {mapStyle === 'satellite' ? 'قمر صناعي' : solarTheme.label}
       </div>
+      {enableLayerToggle && (
+        <div
+          className="absolute bottom-2.5 right-2.5 z-[400] inline-flex items-center gap-1 p-1 rounded-lg bg-surface-container-lowest/92 border border-outline-variant/30 shadow-md"
+          role="group"
+          aria-label="نوع خريطة التتبع"
+        >
+          <button
+            type="button"
+            onClick={() => setMapStyle('streets')}
+            className={`px-2 py-1 rounded-md text-[10px] font-bold transition-colors ${
+              mapStyle === 'streets'
+                ? 'bg-secondary text-on-secondary'
+                : 'text-on-surface-variant hover:text-on-surface'
+            }`}
+          >
+            الشوارع
+          </button>
+          <button
+            type="button"
+            onClick={() => setMapStyle('satellite')}
+            className={`px-2 py-1 rounded-md text-[10px] font-bold transition-colors ${
+              mapStyle === 'satellite'
+                ? 'bg-secondary text-on-secondary'
+                : 'text-on-surface-variant hover:text-on-surface'
+            }`}
+          >
+            قمر صناعي
+          </button>
+        </div>
+      )}
     </div>
   );
 };
@@ -780,6 +832,7 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                               updatedAt={effectiveMapLocation.updatedAt}
                               courierName={courierName}
                               courierPhone={courierPhone}
+                              enableLayerToggle={isSingleMap}
                               className="w-full h-full"
                             />
                           </div>
@@ -1347,6 +1400,7 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                 courierName={courierName}
                 courierPhone={courierPhone}
                 zoom={15}
+                enableLayerToggle={isSingleMap}
                 className="w-full h-full"
               />
             </div>

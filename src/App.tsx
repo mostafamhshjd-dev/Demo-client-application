@@ -496,6 +496,7 @@ export default function App() {
           recentShipments={dashboardData?.recentShipments || []}
           initialTrackingNumber={mapTrackingNumber}
           currencySymbol={activeCurrency}
+          branchMode={effectiveBranchMode}
           onShowToast={showToast}
         />
       )}
