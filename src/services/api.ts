@@ -1846,22 +1846,17 @@ export async function fetchMeta(): Promise<MetaResponse> {
     setStoredTenantSlug(returnedTenantSlug);
   }
 
-  const rawGovs = (data.governorates as unknown[]) || (data.cities as unknown[]) || [];
-  const rawAreas = (data.areas as unknown[]) || (data.regions as unknown[]) || [];
-  const rawServices = (data.services as unknown[]) || [];
-
-  const governorates: GovernorateOption[] = rawGovs.map((g) => {
-    const obj = (g || {}) as Record<string, unknown>;
-    const coords = parseValidCoords(
-      obj.lat ?? obj.latitude,
-      obj.lng ?? obj.lon ?? obj.longitude
-    );
-    return {
-      id: str(obj.id || obj.governorate_id),
-      name: str(obj.name || obj.name_ar || obj.title),
-      ...coords,
-    };
-  });
+  const rawGovs =
+    (Array.isArray(data.governorates) ? data.governorates : null) ||
+    (Array.isArray(res.governorates) ? res.governorates : null) ||
+    (Array.isArray(data.cities) ? data.cities : null) ||
+    (Array.isArray(res.cities) ? res.cities : null) ||
+    [];
+  const rawAreasContainer = data.areas ?? res.areas ?? data.regions ?? res.regions;
+  const rawServices =
+    (Array.isArray(data.services) ? data.services : null) ||
+    (Array.isArray(res.services) ? res.services : null) ||
+    [];
 
   const areaMap = new Map<string, AreaOption>();
   const pushArea = (obj: Record<string, unknown>, fallbackGovId = '') => {
@@ -1883,20 +1878,57 @@ export async function fetchMeta(): Promise<MetaResponse> {
     });
   };
 
-  if (Array.isArray(rawAreas)) {
-    rawAreas.forEach((a) => pushArea((a || {}) as Record<string, unknown>));
-  }
-
-  const rawAreasByGov = data.areas_by_governorate ?? res.areas_by_governorate;
-  if (rawAreasByGov && typeof rawAreasByGov === 'object' && !Array.isArray(rawAreasByGov)) {
-    Object.entries(rawAreasByGov as Record<string, unknown>).forEach(([govKey, list]) => {
-      if (Array.isArray(list)) {
-        list.forEach((a) => pushArea((a || {}) as Record<string, unknown>, govKey));
+  const ingestAreasPayload = (payload: unknown, fallbackGovId = '') => {
+    if (!payload) return;
+    if (Array.isArray(payload)) {
+      payload.forEach((a) => {
+        if (a && typeof a === 'object') {
+          pushArea(a as Record<string, unknown>, fallbackGovId);
+        }
+      });
+      return;
+    }
+    if (typeof payload === 'object') {
+      const obj = payload as Record<string, unknown>;
+      // Handle wrapper shape like { areas: [...] } or { items: [...] } or { data: [...] }
+      const nestedList =
+        (Array.isArray(obj.areas) ? obj.areas : null) ||
+        (Array.isArray(obj.regions) ? obj.regions : null) ||
+        (Array.isArray(obj.items) ? obj.items : null) ||
+        (Array.isArray(obj.data) ? obj.data : null);
+      if (nestedList) {
+        ingestAreasPayload(nestedList, fallbackGovId);
+        return;
       }
-    });
-  } else if (Array.isArray(rawAreasByGov)) {
-    rawAreasByGov.forEach((a) => pushArea((a || {}) as Record<string, unknown>));
-  }
+      // Handle dictionary keyed by governorate ID: { "6": [...] } or { "6": { areas: [...] } }
+      Object.entries(obj).forEach(([govKey, list]) => {
+        if (Array.isArray(list) || (list && typeof list === 'object')) {
+          ingestAreasPayload(list, /^\d+$/.test(govKey) ? govKey : fallbackGovId);
+        }
+      });
+    }
+  };
+
+  const governorates: GovernorateOption[] = rawGovs.map((g) => {
+    const obj = (g || {}) as Record<string, unknown>;
+    const govId = str(obj.id || obj.governorate_id);
+    const coords = parseValidCoords(
+      obj.lat ?? obj.latitude,
+      obj.lng ?? obj.lon ?? obj.longitude
+    );
+    // Also support nested governorate.areas shape
+    if (obj.areas) {
+      ingestAreasPayload(obj.areas, govId);
+    }
+    return {
+      id: govId,
+      name: str(obj.name || obj.name_ar || obj.title),
+      ...coords,
+    };
+  });
+
+  ingestAreasPayload(rawAreasContainer);
+  ingestAreasPayload(data.areas_by_governorate ?? res.areas_by_governorate);
 
   const areas = Array.from(areaMap.values());
 
@@ -2674,78 +2706,118 @@ export async function lookupRecipientByPhone(
   });
 
   const data = (res.data as Record<string, unknown>) || res;
+
+  const parseOneRecipient = (
+    recipientObj: Record<string, unknown>,
+    fallbackPhone?: string
+  ): RecipientLookupResult | null => {
+    const name = nonEmptyStr(
+      recipientObj.receiver_name,
+      recipientObj.customer_name,
+      recipientObj.name,
+      recipientObj.full_name
+    );
+    const address = nonEmptyStr(
+      recipientObj.receiver_address,
+      recipientObj.address,
+      recipientObj.full_address,
+      recipientObj.street_address
+    );
+    const streetAddress = nonEmptyStr(
+      recipientObj.street_address,
+      recipientObj.map_address,
+      recipientObj.street
+    );
+    const addressDetail = nonEmptyStr(
+      recipientObj.address_detail,
+      recipientObj.address_details,
+      recipientObj.building_details,
+      recipientObj.apartment,
+      recipientObj.landmark
+    );
+    const governorateId = nonEmptyStr(recipientObj.governorate_id, recipientObj.gov_id);
+    const governorateName = nonEmptyStr(recipientObj.governorate_name, recipientObj.governorate);
+    const areaId = nonEmptyStr(recipientObj.area_id, recipientObj.region_id);
+    const areaName = nonEmptyStr(recipientObj.area_name, recipientObj.area);
+    const hasData = Boolean(name || address || streetAddress || governorateId || areaId);
+    if (!hasData) return null;
+
+    const coords = parseValidCoords(
+      recipientObj.lat ?? recipientObj.dest_lat ?? recipientObj.address_lat,
+      recipientObj.lng ?? recipientObj.lon ?? recipientObj.dest_lng ?? recipientObj.address_lng
+    );
+    const ordersCountVal = num(recipientObj.orders_count ?? recipientObj.shipments_count, NaN);
+
+    return {
+      found: true,
+      name,
+      phone: nonEmptyStr(
+        recipientObj.receiver_phone,
+        recipientObj.phone,
+        recipientObj.customer_phone,
+        fallbackPhone
+      ),
+      governorateId: governorateId && governorateId !== '0' ? governorateId : undefined,
+      governorateName,
+      areaId: areaId && areaId !== '0' ? areaId : undefined,
+      areaName,
+      address,
+      streetAddress,
+      addressDetail,
+      contentDescription: nonEmptyStr(
+        recipientObj.content_description,
+        recipientObj.contents,
+        recipientObj.last_content
+      ),
+      notes: nonEmptyStr(recipientObj.notes, recipientObj.last_notes),
+      mapsUrl: nonEmptyStr(recipientObj.maps_url, recipientObj.google_maps_url, recipientObj.location_url),
+      lat: coords.lat,
+      lng: coords.lng,
+      ordersCount: Number.isNaN(ordersCountVal) ? undefined : ordersCountVal,
+    };
+  };
+
+  const rawList =
+    (Array.isArray(res.data) ? res.data : null) ||
+    (Array.isArray(data.matches) ? data.matches : null) ||
+    (Array.isArray(res.matches) ? res.matches : null) ||
+    (Array.isArray(data.recipients) ? data.recipients : null) ||
+    (Array.isArray(res.recipients) ? res.recipients : null) ||
+    (Array.isArray(data.customers) ? data.customers : null) ||
+    (Array.isArray(res.customers) ? res.customers : null) ||
+    (Array.isArray(data.items) ? data.items : null);
+
+  if (rawList) {
+    const parsedMatches = rawList
+      .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'))
+      .map((it) => parseOneRecipient(it))
+      .filter((it): it is RecipientLookupResult => it !== null);
+    if (parsedMatches.length === 0) {
+      return { found: false, matches: [] };
+    }
+    return {
+      ...parsedMatches[0],
+      matches: parsedMatches,
+    };
+  }
+
   const recipientObj =
     (data.recipient as Record<string, unknown> | undefined) ||
     (data.customer as Record<string, unknown> | undefined) ||
     data;
 
   const explicitFound = boolVal(res.found ?? data.found ?? recipientObj.found);
-  const name = nonEmptyStr(
-    recipientObj.receiver_name,
-    recipientObj.customer_name,
-    recipientObj.name,
-    recipientObj.full_name
-  );
-  const address = nonEmptyStr(
-    recipientObj.receiver_address,
-    recipientObj.address,
-    recipientObj.full_address,
-    recipientObj.street_address
-  );
-  const streetAddress = nonEmptyStr(
-    recipientObj.street_address,
-    recipientObj.map_address,
-    recipientObj.street
-  );
-  const addressDetail = nonEmptyStr(
-    recipientObj.address_detail,
-    recipientObj.address_details,
-    recipientObj.building_details,
-    recipientObj.apartment,
-    recipientObj.landmark
-  );
-  const governorateId = nonEmptyStr(recipientObj.governorate_id, recipientObj.gov_id);
-  const governorateName = nonEmptyStr(recipientObj.governorate_name, recipientObj.governorate);
-  const areaId = nonEmptyStr(recipientObj.area_id, recipientObj.region_id);
-  const areaName = nonEmptyStr(recipientObj.area_name, recipientObj.area);
-
-  const hasData = Boolean(name || address || streetAddress || governorateId || areaId);
-  if (explicitFound === false || !hasData) {
-    return { found: false };
+  if (explicitFound === false) {
+    return { found: false, matches: [] };
   }
 
-  const coords = parseValidCoords(
-    recipientObj.lat ?? recipientObj.dest_lat ?? recipientObj.address_lat,
-    recipientObj.lng ?? recipientObj.lon ?? recipientObj.dest_lng ?? recipientObj.address_lng
-  );
-  const ordersCountVal = num(recipientObj.orders_count ?? recipientObj.shipments_count, NaN);
-
+  const single = parseOneRecipient(recipientObj, cleanPhone);
+  if (!single) {
+    return { found: false, matches: [] };
+  }
   return {
-    found: true,
-    name,
-    phone: nonEmptyStr(
-      recipientObj.receiver_phone,
-      recipientObj.phone,
-      recipientObj.customer_phone,
-      cleanPhone
-    ),
-    governorateId,
-    governorateName,
-    areaId,
-    areaName,
-    address,
-    streetAddress,
-    addressDetail,
-    contentDescription: nonEmptyStr(
-      recipientObj.content_description,
-      recipientObj.contents,
-      recipientObj.last_content
-    ),
-    notes: nonEmptyStr(recipientObj.notes, recipientObj.last_notes),
-    mapsUrl: nonEmptyStr(recipientObj.maps_url, recipientObj.google_maps_url, recipientObj.location_url),
-    lat: coords.lat,
-    lng: coords.lng,
-    ordersCount: Number.isNaN(ordersCountVal) ? undefined : ordersCountVal,
+    ...single,
+    matches: [single],
   };
 }
 
@@ -2765,6 +2837,11 @@ export async function submitQuickOrderBatch(
     const cleanPhone = order.customerPhone.trim();
     const cleanAddress = order.address.trim();
     const cleanContent = order.contentDescription.trim();
+    const qty = Math.max(1, Math.floor(Number(order.quantity) || 1));
+    const finalContent =
+      qty > 1 && cleanContent && !cleanContent.includes(`${qty}`)
+        ? `${cleanContent} (عدد ${qty})`
+        : cleanContent || (qty > 1 ? `عدد ${qty}` : '');
     const cleanNotes = order.notes.trim();
     const cleanMapsUrl = (order.mapsUrl || '').trim();
     const isPrepaid =
@@ -2773,6 +2850,8 @@ export async function submitQuickOrderBatch(
       order.paymentMethod === 'prepaid_full';
     const isMerchantPaysShipping = order.paymentMethod === 'prepaid_full';
     const codValue = isPrepaid ? 0 : Math.max(0, Number(order.codAmount) || 0);
+    const govNum = parseInt(String(order.governorateId || '').trim(), 10);
+    const areaNum = parseInt(String(order.areaId || '').trim(), 10);
 
     const item: Record<string, unknown> = {
       receiver_name: cleanName,
@@ -2780,14 +2859,14 @@ export async function submitQuickOrderBatch(
       receiver_phone: cleanPhone,
       customer_phone: cleanPhone,
       phone: cleanPhone,
-      governorate_id: order.governorateId || undefined,
-      area_id: order.areaId || undefined,
+      governorate_id: !Number.isNaN(govNum) && govNum > 0 ? govNum : undefined,
+      area_id: !Number.isNaN(areaNum) && areaNum > 0 ? areaNum : undefined,
       receiver_address: cleanAddress,
       address: cleanAddress,
       intake_type: 'pickup',
       weight: 1,
-      pieces: 1,
-      quantity: 1,
+      pieces: qty,
+      quantity: qty,
       shipment_value: codValue,
       cod_amount: codValue,
       payment_method: order.paymentMethod,
@@ -2799,10 +2878,10 @@ export async function submitQuickOrderBatch(
       auto_geocode: 1,
     };
 
-    if (cleanContent) {
-      item.content_description = cleanContent;
-      item.contents = cleanContent;
-      item.items_description = cleanContent;
+    if (finalContent) {
+      item.content_description = finalContent;
+      item.contents = finalContent;
+      item.items_description = finalContent;
     }
     if (cleanNotes) {
       item.notes = cleanNotes;
@@ -2929,6 +3008,31 @@ export async function submitQuickOrderBatch(
       );
     }
 
+    const rawFailed =
+      (Array.isArray(data.failed) ? data.failed : null) ||
+      (Array.isArray(res.failed) ? res.failed : null) ||
+      (Array.isArray(data.failed_orders) ? data.failed_orders : null) ||
+      (Array.isArray(res.failed_orders) ? res.failed_orders : null) ||
+      (Array.isArray(data.orders_errors) ? data.orders_errors : null) ||
+      (Array.isArray(res.orders_errors) ? res.orders_errors : null) ||
+      [];
+
+    const failedOrders = rawFailed
+      .map((entry) => {
+        if (!entry || typeof entry !== 'object') return null;
+        const f = entry as Record<string, unknown>;
+        const errText = nonEmptyStr(f.error, f.message, f.reason);
+        if (!errText) return null;
+        const idxVal = num(f.index ?? f.order_index, NaN);
+        return {
+          index: Number.isNaN(idxVal) ? undefined : idxVal,
+          phone: nonEmptyStr(f.receiver_phone, f.customer_phone, f.phone),
+          customerName: nonEmptyStr(f.receiver_name, f.customer_name, f.name),
+          error: errText,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
     return {
       message: str(res.message || data.message, 'تم استلام الطلبات وبدء التوزيع الذكي بنجاح'),
       batchIds: Array.from(batchIdsSet),
@@ -2936,6 +3040,7 @@ export async function submitQuickOrderBatch(
       ordersCount: batchesSummary?.ordersCount ?? (trackingSet.size || orders.length),
       batchesSummary,
       batches,
+      failedOrders: failedOrders.length > 0 ? failedOrders : undefined,
     };
   } finally {
     createShipmentInFlight = false;

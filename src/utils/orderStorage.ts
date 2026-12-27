@@ -182,6 +182,47 @@ export function findLocalRecipient(phone: string): LocalRecipientRecord | null {
   return map[cleanPhone] || null;
 }
 
+export function loadAllLocalRecipients(): LocalRecipientRecord[] {
+  const map = loadRecipientsMap();
+  return Object.values(map).sort(
+    (a, b) => (b.ordersCount || 0) - (a.ordersCount || 0) || (b.updatedAt || 0) - (a.updatedAt || 0)
+  );
+}
+
+export function searchLocalRecipients(query: string, limit = 12): LocalRecipientRecord[] {
+  const all = loadAllLocalRecipients();
+  const raw = (query || '').trim();
+  if (!raw) return all.slice(0, limit);
+
+  const normalizeText = (s: string) =>
+    normalizePhoneDigits(s)
+      .toLowerCase()
+      .replace(/[\u064B-\u065F\u0670]/g, '')
+      .replace(/[أإآ]/g, 'ا')
+      .replace(/ة/g, 'ه')
+      .replace(/ى/g, 'ي')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const digitNeedle = normalizePhoneDigits(raw).replace(/\D/g, '');
+  const textNeedle = normalizeText(raw);
+
+  return all
+    .filter((rec) => {
+      const recPhone = normalizePhoneDigits(rec.phone).replace(/\D/g, '');
+      const recName = normalizeText(rec.name || '');
+      const recAddr = normalizeText(
+        [rec.streetAddress, rec.addressDetail].filter(Boolean).join(' ')
+      );
+      if (digitNeedle.length >= 2 && recPhone.includes(digitNeedle)) return true;
+      if (textNeedle.length >= 2 && (recName.includes(textNeedle) || recAddr.includes(textNeedle))) {
+        return true;
+      }
+      return false;
+    })
+    .slice(0, limit);
+}
+
 export interface SingleOrderDraft {
   customerName: string;
   customerPhone: string;

@@ -323,6 +323,7 @@ export interface RecipientLookupResult {
   lat?: number;
   lng?: number;
   ordersCount?: number;
+  matches?: RecipientLookupResult[];
 }
 
 export interface QuickOrderDraft {
@@ -336,11 +337,13 @@ export interface QuickOrderDraft {
   lat?: number;
   lng?: number;
   contentDescription: string;
+  quantity?: number;
   paymentMethod: PaymentMethod;
   codAmount: number;
   shippingFee?: number;
   notes: string;
   isDraft?: boolean;
+  lastError?: string;
 }
 
 export interface BatchSummaryInfo {
@@ -374,6 +377,13 @@ export interface DispatchBatchItem {
   updatedAt?: string;
 }
 
+export interface QuickBatchFailedItem {
+  index?: number;
+  phone?: string;
+  customerName?: string;
+  error: string;
+}
+
 export interface QuickBatchSubmitResult {
   message: string;
   batchIds: string[];
@@ -381,6 +391,7 @@ export interface QuickBatchSubmitResult {
   ordersCount: number;
   batchesSummary: BatchSummaryInfo | null;
   batches: DispatchBatchItem[];
+  failedOrders?: QuickBatchFailedItem[];
 }
 
 export interface BatchStatusResponse {

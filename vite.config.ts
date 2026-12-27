@@ -32,6 +32,12 @@ export default defineConfig(({ command }): UserConfig => ({
           navigateFallbackDenylist: [/^\/api\//, /\.php$/i, /download\.html$/i],
           runtimeCaching: [
             {
+              urlPattern: ({ url }) =>
+                url.pathname.includes('/api/') ||
+                /\.php$/i.test(url.pathname),
+              handler: 'NetworkOnly',
+            },
+            {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
               options: {
@@ -41,8 +47,18 @@ export default defineConfig(({ command }): UserConfig => ({
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {
-                  statuses: [0, 200],
+                  statuses: [200],
                 },
+                plugins: [
+                  {
+                    cacheWillUpdate: async ({ response }) => {
+                      if (!response || response.type !== 'basic' || response.status >= 400) {
+                        return null;
+                      }
+                      return response;
+                    },
+                  },
+                ],
               },
             },
             {
@@ -55,8 +71,18 @@ export default defineConfig(({ command }): UserConfig => ({
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {
-                  statuses: [0, 200],
+                  statuses: [200],
                 },
+                plugins: [
+                  {
+                    cacheWillUpdate: async ({ response }) => {
+                      if (!response || response.type !== 'basic' || response.status >= 400) {
+                        return null;
+                      }
+                      return response;
+                    },
+                  },
+                ],
               },
             },
           ],

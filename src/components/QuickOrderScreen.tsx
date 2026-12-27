@@ -25,6 +25,7 @@ import {
   Trash2,
   Truck,
   UserCheck,
+  Users,
   Wallet,
   X,
   Zap,
@@ -49,6 +50,7 @@ import {
   PaymentMethod,
   PriceCalculation,
   QuickOrderDraft,
+  RecipientLookupResult,
   TenantBranding,
 } from '../types/logistics';
 import { parseCoordinatesFromInput } from '../utils/esriGeocoder';
@@ -63,8 +65,18 @@ import {
   isPrepaidPayment,
   mergeFullAddress,
 } from '../utils/formatters';
-import { findLocalRecipient, saveLocalRecipient } from '../utils/orderStorage';
-import { normalizeDigits, parseWhatsAppOrderText } from '../utils/whatsappParser';
+import {
+  findLocalRecipient,
+  loadAllLocalRecipients,
+  saveLocalRecipient,
+  searchLocalRecipients,
+} from '../utils/orderStorage';
+import {
+  cleanStandalonePhone,
+  isPositiveId,
+  normalizeDigits,
+  parseWhatsAppOrderText,
+} from '../utils/whatsappParser';
 import { BulkOrderFinalItem, BulkSmartPasteModal } from './BulkSmartPasteModal';
 
 interface QuickOrderScreenProps {
@@ -237,15 +249,18 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   const [showMapsInput, setShowMapsInput] = useState(false);
   const [parsedCoords, setParsedCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [contentDescription, setContentDescription] = useState('');
+  const [quantityInput, setQuantityInput] = useState('1');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
   const [codAmountInput, setCodAmountInput] = useState('');
   const [notes, setNotes] = useState('');
   const [priceCalc, setPriceCalc] = useState<PriceCalculation | null>(null);
   const [priceLoading, setPriceLoading] = useState(false);
 
-  // Auto Lookup State
+  // Auto Lookup & Multi-Match Customer Picker State
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupMatchedInfo, setLookupMatchedInfo] = useState<string | null>(null);
+  const [recipientMatches, setRecipientMatches] = useState<RecipientLookupResult[]>([]);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const lastLookedUpPhoneRef = useRef<string>('');
   const lookupSkipRef = useRef(false);
   const phoneInputRef = useRef<HTMLInputElement | null>(null);
@@ -259,6 +274,11 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   // Persistent Batch Queue State
   const [queuedOrders, setQueuedOrders] = useState<QuickOrderDraft[]>(() => loadQuickCart());
   const [formError, setFormError] = useState<string | null>(null);
+  const [batchResultBanner, setBatchResultBanner] = useState<{
+    succeededCount: number;
+    failedCount: number;
+    failedItems: Array<{ label: string; reason: string }>;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [readyForPickup, setReadyForPickup] = useState(true);
 
@@ -285,15 +305,31 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       setGovernorates(meta.governorates);
       setAreas(meta.areas);
       if (meta.currencySymbol) setMetaCurrency(meta.currencySymbol);
-      if (meta.governorates.length > 0) {
+      if (meta.governorates.length === 1) {
+        const soleGovId = meta.governorates[0].id;
+        setGovernorateId(soleGovId);
+        const govAreas = meta.areas.filter((a) => !a.governorateId || a.governorateId === soleGovId);
+        if (govAreas.length === 1) {
+          setAreaId(govAreas[0].id);
+        } else if (govAreas.length > 0) {
+          setAreaId((prevArea) =>
+            govAreas.some((a) => a.id === prevArea) ? prevArea : govAreas[0].id
+          );
+        }
+      } else if (meta.governorates.length > 0) {
         setGovernorateId((prev) => {
-          if (prev) return prev;
-          const firstGov = meta.governorates[0].id;
-          const firstArea = meta.areas.find((a) => a.governorateId === firstGov);
-          if (firstArea) {
-            setAreaId((prevArea) => prevArea || firstArea.id);
+          const resolvedGov = meta.governorates.some((g) => g.id === prev)
+            ? prev
+            : meta.governorates[0].id;
+          const govAreas = meta.areas.filter((a) => !a.governorateId || a.governorateId === resolvedGov);
+          if (govAreas.length === 1) {
+            setAreaId(govAreas[0].id);
+          } else if (govAreas.length > 0) {
+            setAreaId((prevArea) =>
+              govAreas.some((a) => a.id === prevArea) ? prevArea : govAreas[0].id
+            );
           }
-          return firstGov;
+          return resolvedGov;
         });
       }
     } catch (err) {
@@ -306,6 +342,21 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   useEffect(() => {
     void loadMeta();
   }, [loadMeta]);
+
+  // Keep single governorate / single area auto-selected after edits or resets
+  useEffect(() => {
+    if (governorates.length === 1 && governorateId !== governorates[0].id) {
+      setGovernorateId(governorates[0].id);
+    }
+  }, [governorates, governorateId]);
+
+  useEffect(() => {
+    if (!governorateId) return;
+    const govAreas = areas.filter((a) => !a.governorateId || a.governorateId === governorateId);
+    if (govAreas.length === 1 && areaId !== govAreas[0].id) {
+      setAreaId(govAreas[0].id);
+    }
+  }, [areas, governorateId, areaId]);
 
   useEffect(() => {
     if (!governorateId) return;
@@ -348,116 +399,196 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   );
   const areaNameMap = useMemo(() => new Map(areas.map((a) => [a.id, a.name])), [areas]);
 
-  // Automatic Recipient Lookup on Phone Input
+  const applyRecipientCandidate = useCallback(
+    (rec: RecipientLookupResult, showBadge = true) => {
+      const normalizedPhone = cleanStandalonePhone(rec.phone || '');
+      if (normalizedPhone) {
+        lookupSkipRef.current = true;
+        lastLookedUpPhoneRef.current = normalizedPhone;
+        setCustomerPhone(normalizedPhone);
+      }
+      if (rec.name) setCustomerName(rec.name);
+      const street = rec.streetAddress || rec.address;
+      if (street) setAddress(street);
+      if (rec.addressDetail) setAddressDetail(rec.addressDetail);
+      if (rec.mapsUrl) {
+        setMapsUrl(rec.mapsUrl);
+        setShowMapsInput(true);
+      }
+      if (typeof rec.lat === 'number' && typeof rec.lng === 'number' && rec.lat !== 0 && rec.lng !== 0) {
+        setParsedCoords({ lat: rec.lat, lng: rec.lng });
+      }
+      if (rec.contentDescription) {
+        setContentDescription((prev) => (prev.trim() ? prev : rec.contentDescription!));
+      }
+      if (rec.notes) {
+        setNotes((prev) => (prev.trim() ? prev : rec.notes!));
+      }
+
+      let resolvedGovId = isPositiveId(rec.governorateId) ? rec.governorateId : undefined;
+      if (!resolvedGovId && rec.governorateName) {
+        resolvedGovId = matchByName(governorates, rec.governorateName)?.id;
+      }
+      if (resolvedGovId && governorates.some((g) => g.id === resolvedGovId)) {
+        setGovernorateId(resolvedGovId);
+      }
+
+      let resolvedAreaId = isPositiveId(rec.areaId) ? rec.areaId : undefined;
+      if (!resolvedAreaId && rec.areaName) {
+        const areaPool = resolvedGovId
+          ? areas.filter((a) => !a.governorateId || a.governorateId === resolvedGovId)
+          : areas;
+        resolvedAreaId = matchByName(areaPool, rec.areaName)?.id;
+      }
+      if (resolvedAreaId && areas.some((a) => a.id === resolvedAreaId)) {
+        const parentGov = areas.find((a) => a.id === resolvedAreaId)?.governorateId;
+        if (parentGov && governorates.some((g) => g.id === parentGov)) {
+          setGovernorateId(parentGov);
+        }
+        setAreaId(resolvedAreaId);
+      }
+
+      setPickerOpen(false);
+      setRecipientMatches([]);
+      if (showBadge) {
+        setLookupMatchedInfo('عميل متكرر — تم تحميل بياناته');
+        onShowToast('عميل متكرر — تم تحميل بياناته');
+      }
+    },
+    [governorates, areas, onShowToast]
+  );
+
+  const localToCandidate = (rec: ReturnType<typeof searchLocalRecipients>[number]): RecipientLookupResult => ({
+    found: true,
+    name: rec.name,
+    phone: rec.phone,
+    governorateId: rec.governorateId,
+    areaId: rec.areaId,
+    streetAddress: rec.streetAddress,
+    address: rec.streetAddress,
+    addressDetail: rec.addressDetail,
+    mapsUrl: rec.mapsUrl,
+    lat: rec.lat,
+    lng: rec.lng,
+    ordersCount: rec.ordersCount,
+  });
+
+  const handleOpenCustomerPicker = () => {
+    if (pickerOpen) {
+      setPickerOpen(false);
+      return;
+    }
+    const localList = loadAllLocalRecipients().map(localToCandidate);
+    setRecipientMatches(localList);
+    setPickerOpen(true);
+  };
+
+  const mergeUniqueCandidates = (
+    primary: RecipientLookupResult[],
+    secondary: RecipientLookupResult[]
+  ): RecipientLookupResult[] => {
+    const map = new Map<string, RecipientLookupResult>();
+    [...primary, ...secondary].forEach((cand) => {
+      const key = cleanStandalonePhone(cand.phone || '').replace(/\D/g, '') || `${cand.name}-${cand.address}`;
+      if (!key) return;
+      if (!map.has(key)) {
+        map.set(key, cand);
+      }
+    });
+    return Array.from(map.values());
+  };
+
+  // Automatic Recipient Lookup on Phone Input (partial multi-match picker OR exact 11-digit auto-fill)
   useEffect(() => {
     if (lookupSkipRef.current) {
       lookupSkipRef.current = false;
       return;
     }
 
-    const cleaned = normalizeDigits(customerPhone).replace(/[^\d+]/g, '').trim();
-    if (cleaned.length < 9) {
+    const cleaned = cleanStandalonePhone(customerPhone).replace(/[^\d+]/g, '').trim();
+    const digitsOnly = cleaned.replace(/\D/g, '');
+
+    if (digitsOnly.length < 3) {
       setLookupMatchedInfo(null);
-      if (cleaned.length < 6) {
-        lastLookedUpPhoneRef.current = '';
-      }
+      setRecipientMatches([]);
+      setPickerOpen(false);
+      if (digitsOnly.length === 0) lastLookedUpPhoneRef.current = '';
       return;
     }
-    if (cleaned === lastLookedUpPhoneRef.current) return;
+
+    // Show local multi-match suggestions while typing partial phone (3-10 digits)
+    if (digitsOnly.length < 10) {
+      const localMatches = searchLocalRecipients(digitsOnly, 10).map(localToCandidate);
+      if (localMatches.length >= 1) {
+        setRecipientMatches(localMatches);
+        setPickerOpen(true);
+      } else {
+        setRecipientMatches([]);
+        setPickerOpen(false);
+      }
+      setLookupMatchedInfo(null);
+      return;
+    }
+
+    if (digitsOnly === lastLookedUpPhoneRef.current) return;
 
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setLookupLoading(true);
-      let applied = false;
+      let serverMatches: RecipientLookupResult[] = [];
       try {
-        const res = await lookupRecipientByPhone(cleaned, controller.signal);
+        const res = await lookupRecipientByPhone(digitsOnly, controller.signal);
         if (controller.signal.aborted) return;
-        lastLookedUpPhoneRef.current = cleaned;
-
+        lastLookedUpPhoneRef.current = digitsOnly;
         if (res && res.found) {
-          applied = true;
-          if (res.name) setCustomerName(res.name);
-          const street = res.streetAddress || res.address;
-          if (street) setAddress(street);
-          if (res.addressDetail) setAddressDetail(res.addressDetail);
-          if (res.mapsUrl) {
-            setMapsUrl(res.mapsUrl);
-            setShowMapsInput(true);
-          }
-          if (typeof res.lat === 'number' && typeof res.lng === 'number') {
-            setParsedCoords({ lat: res.lat, lng: res.lng });
-          }
-          if (res.contentDescription) {
-            setContentDescription((prev) => (prev.trim() ? prev : res.contentDescription!));
-          }
-          if (res.notes) {
-            setNotes((prev) => (prev.trim() ? prev : res.notes!));
-          }
-
-          let resolvedGovId = res.governorateId;
-          if (!resolvedGovId && res.governorateName) {
-            resolvedGovId = matchByName(governorates, res.governorateName)?.id;
-          }
-          if (resolvedGovId && governorates.some((g) => g.id === resolvedGovId)) {
-            setGovernorateId(resolvedGovId);
-          }
-
-          let resolvedAreaId = res.areaId;
-          if (!resolvedAreaId && res.areaName) {
-            const areaPool = resolvedGovId
-              ? areas.filter((a) => !a.governorateId || a.governorateId === resolvedGovId)
-              : areas;
-            resolvedAreaId = matchByName(areaPool, res.areaName)?.id;
-          }
-          if (resolvedAreaId && areas.some((a) => a.id === resolvedAreaId)) {
-            setAreaId(resolvedAreaId);
-          }
-
-          setLookupMatchedInfo('عميل متكرر — تم تحميل بياناته تلقائياً');
-          onShowToast('عميل متكرر — تم تحميل بياناته تلقائياً');
+          serverMatches = res.matches && res.matches.length > 0 ? res.matches : [res];
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        lastLookedUpPhoneRef.current = cleaned;
+        lastLookedUpPhoneRef.current = digitsOnly;
       } finally {
         if (!controller.signal.aborted) {
-          if (!applied) {
-            const localRec = findLocalRecipient(cleaned);
-            if (localRec) {
-              if (localRec.name) setCustomerName(localRec.name);
-              if (localRec.streetAddress) setAddress(localRec.streetAddress);
-              if (localRec.addressDetail) setAddressDetail(localRec.addressDetail);
-              if (localRec.mapsUrl) {
-                setMapsUrl(localRec.mapsUrl);
-                setShowMapsInput(true);
-              }
-              if (typeof localRec.lat === 'number' && typeof localRec.lng === 'number') {
-                setParsedCoords({ lat: localRec.lat, lng: localRec.lng });
-              }
-              if (
-                localRec.governorateId &&
-                governorates.some((g) => g.id === localRec.governorateId)
-              ) {
-                setGovernorateId(localRec.governorateId);
-              }
-              if (localRec.areaId && areas.some((a) => a.id === localRec.areaId)) {
-                setAreaId(localRec.areaId);
-              }
-              setLookupMatchedInfo('عميل متكرر — تم تحميل بياناته تلقائياً');
-            } else {
-              setLookupMatchedInfo(null);
-            }
+          const exactLocal = findLocalRecipient(digitsOnly);
+          const partialLocal = searchLocalRecipients(digitsOnly, 10).map(localToCandidate);
+          const merged = mergeUniqueCandidates(
+            serverMatches,
+            exactLocal ? [localToCandidate(exactLocal), ...partialLocal] : partialLocal
+          );
+
+          if (merged.length > 1) {
+            // Multiple matches: NEVER auto-fill randomly — let merchant choose cleanly
+            setRecipientMatches(merged);
+            setPickerOpen(true);
+            setLookupMatchedInfo(null);
+          } else if (merged.length === 1 && digitsOnly.length >= 10) {
+            applyRecipientCandidate(merged[0], true);
+          } else {
+            setLookupMatchedInfo(null);
+            setRecipientMatches([]);
+            setPickerOpen(false);
           }
           setLookupLoading(false);
         }
       }
-    }, 450);
+    }, 350);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [customerPhone, governorates, areas, onShowToast]);
+  }, [customerPhone, applyRecipientCandidate]);
+
+  // Partial customer name search -> show multi-match picker without auto-filling randomly
+  useEffect(() => {
+    const q = customerName.trim();
+    if (q.length < 2 || lookupSkipRef.current) return;
+    if (customerPhone.replace(/\D/g, '').length >= 10) return;
+    const matches = searchLocalRecipients(q, 8).map(localToCandidate);
+    if (matches.length > 1 || (matches.length === 1 && q.length >= 3)) {
+      setRecipientMatches(matches);
+      setPickerOpen(true);
+    }
+  }, [customerName, customerPhone]);
 
   // Smart WhatsApp Paste Application (pure JS/Regex, ZERO external API)
   const applyParsedWhatsAppText = (rawText: string) => {
@@ -478,21 +609,23 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       lastLookedUpPhoneRef.current = parsed.phone;
       setCustomerPhone(parsed.phone);
       setLookupMatchedInfo(null);
+      setPickerOpen(false);
     }
     if (parsed.name) setCustomerName(parsed.name);
-    if (parsed.governorateId) {
-      setGovernorateId(parsed.governorateId);
-      if (parsed.areaId) {
-        setAreaId(parsed.areaId);
+    if (isPositiveId(parsed.governorateId)) {
+      setGovernorateId(parsed.governorateId!);
+      if (isPositiveId(parsed.areaId)) {
+        setAreaId(parsed.areaId!);
       } else {
         const firstArea = areas.find((a) => a.governorateId === parsed.governorateId);
         if (firstArea) setAreaId(firstArea.id);
       }
-    } else if (parsed.areaId) {
-      setAreaId(parsed.areaId);
+    } else if (isPositiveId(parsed.areaId)) {
+      setAreaId(parsed.areaId!);
     }
     if (parsed.address) setAddress(parsed.address);
     if (parsed.contentDescription) setContentDescription(parsed.contentDescription);
+    if (parsed.quantity && parsed.quantity >= 1) setQuantityInput(String(parsed.quantity));
     if (parsed.paymentMethod === 'prepaid') {
       setPaymentMethod('prepaid_full');
       setCodAmountInput('0');
@@ -509,11 +642,15 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       setParsedCoords({ lat: parsed.lat, lng: parsed.lng });
     }
 
-    setPasteSummary(`تم استخراج: ${parsed.extractedFields.join(' · ')}`);
+    const regionWarn =
+      governorates.length > 1 && !parsed.regionMatchedFromText
+        ? ' — اختر المحافظة/المنطقة من باقتك'
+        : '';
+    setPasteSummary(`تم استخراج: ${parsed.extractedFields.join(' · ')}${regionWarn}`);
     setPasteRawText('');
     setPasteBoxOpen(false);
     setFormError(null);
-    onShowToast(`تم استخراج البيانات: ${parsed.extractedFields.join('، ')}`);
+    onShowToast(`تم استخراج البيانات: ${parsed.extractedFields.join('، ')}${regionWarn}`);
   };
 
   const handleSmartPasteClick = async () => {
@@ -546,10 +683,13 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     setShowMapsInput(false);
     setParsedCoords(null);
     setContentDescription('');
+    setQuantityInput('1');
     setPaymentMethod('cod');
     setCodAmountInput('');
     setNotes('');
     setLookupMatchedInfo(null);
+    setRecipientMatches([]);
+    setPickerOpen(false);
     setPasteSummary(null);
     setFormError(null);
     setReadyForPickup(true);
@@ -571,12 +711,13 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     contentDescription.trim().length > 0;
 
   const buildValidatedDraft = (forceDraft?: boolean): QuickOrderDraft | null => {
-    const cleanPhone = normalizeDigits(customerPhone).replace(/[^\d+]/g, '').trim();
+    const cleanPhone = cleanStandalonePhone(customerPhone).replace(/\D/g, '');
     const cleanName = customerName.trim();
     const cleanAddress = mergeFullAddress(address, addressDetail);
+    const qty = Math.max(1, parseInt(quantityInput || '1', 10) || 1);
 
-    if (cleanPhone.length < 8) {
-      setFormError('أدخل رقم موبايل العميل بشكل صحيح');
+    if (cleanPhone.length < 10) {
+      setFormError('أدخل رقم موبايل العميل بشكل صحيح (10-11 رقم)');
       phoneInputRef.current?.focus();
       return null;
     }
@@ -584,11 +725,11 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       setFormError('أدخل اسم المستلم');
       return null;
     }
-    if (!governorateId && governorates.length > 0) {
-      setFormError('اختر المحافظة');
+    if (governorates.length > 0 && !isPositiveId(governorateId)) {
+      setFormError('اختر المحافظة/المنطقة من باقتك');
       return null;
     }
-    if (!cleanAddress) {
+    if (cleanAddress.length < 3) {
       setFormError('اكتب العنوان التفصيلي (السيرفر سيحدد اللوكيشن أوتوماتيك)');
       return null;
     }
@@ -603,12 +744,13 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       customerPhone: cleanPhone,
       customerName: cleanName,
       governorateId,
-      areaId,
+      areaId: isPositiveId(areaId) ? areaId : '',
       address: cleanAddress,
       mapsUrl: mapsUrl.trim() || undefined,
       lat: parsedCoords?.lat,
       lng: parsedCoords?.lng,
       contentDescription: contentDescription.trim(),
+      quantity: qty,
       paymentMethod,
       codAmount: numericCod,
       shippingFee: computedShippingFee,
@@ -664,6 +806,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
         : null
     );
     setContentDescription(order.contentDescription);
+    setQuantityInput(String(Math.max(1, order.quantity || 1)));
     setPaymentMethod(order.paymentMethod);
     setCodAmountInput(
       isPrepaidPayment(order.paymentMethod) ? '0' : String(order.codAmount || '')
@@ -671,7 +814,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     setNotes(order.notes);
     setReadyForPickup(!order.isDraft);
     setQueuedOrders((prev) => prev.filter((item) => item.localId !== order.localId));
-    setFormError(null);
+    setFormError(order.lastError || null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -797,15 +940,96 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     };
   }, [hasOfferingBatch, activeDispatch?.batchIds.join(','), refreshBatchStatus]);
 
+  const validateOrderBeforeSend = (order: QuickOrderDraft): string | null => {
+    const cleanPhone = cleanStandalonePhone(order.customerPhone).replace(/\D/g, '');
+    if (cleanPhone.length < 10) return 'رقم الموبايل غير صالح';
+    if (governorates.length > 0 && !isPositiveId(order.governorateId)) {
+      return 'اختر المحافظة/المنطقة من باقتك';
+    }
+    if (!order.address || order.address.trim().length < 3) {
+      return 'العنوان التفصيلي مطلوب';
+    }
+    return null;
+  };
+
   const sendOrdersBatch = async (ordersToSend: QuickOrderDraft[], clearQueue = true) => {
     if (ordersToSend.length === 0 || submitting) return;
+
+    // 1. Pre-send strict client validation (prevents 422 from incomplete orders)
+    const validOrders: QuickOrderDraft[] = [];
+    const invalidEntries: Array<{ order: QuickOrderDraft; reason: string }> = [];
+    ordersToSend.forEach((order) => {
+      const err = validateOrderBeforeSend(order);
+      if (err) {
+        invalidEntries.push({ order: { ...order, lastError: err }, reason: err });
+      } else {
+        validOrders.push({
+          ...order,
+          customerPhone: cleanStandalonePhone(order.customerPhone).replace(/\D/g, ''),
+          lastError: undefined,
+        });
+      }
+    });
+
+    if (invalidEntries.length > 0 && validOrders.length === 0) {
+      const firstErr = invalidEntries[0].reason;
+      setFormError(`لا يمكن إرسال طلب غير مكتمل: ${firstErr}`);
+      setBatchResultBanner({
+        succeededCount: 0,
+        failedCount: invalidEntries.length,
+        failedItems: invalidEntries.map((x) => ({
+          label: x.order.customerName || x.order.customerPhone || 'طلب غير مكتمل',
+          reason: x.reason,
+        })),
+      });
+      setQueuedOrders((prev) =>
+        prev.map((item) => {
+          const inv = invalidEntries.find((x) => x.order.localId === item.localId);
+          return inv ? inv.order : item;
+        })
+      );
+      onShowToast(`يوجد ${invalidEntries.length} طلب غير مكتمل — أكمل البيانات أولاً`);
+      return;
+    }
+
     setSubmitting(true);
     setFormError(null);
     setStatusError(null);
+    setBatchResultBanner(null);
 
     try {
-      const res = await submitQuickOrderBatch(ordersToSend);
-      const submittedOrders: SubmittedOrderRef[] = ordersToSend.map((order, idx) => ({
+      const res = await submitQuickOrderBatch(validOrders);
+
+      // Identify any partial failures returned by server
+      const failedList = res.failedOrders || [];
+      const failedPhones = new Set(
+        failedList.map((f) => cleanStandalonePhone(f.phone || '').replace(/\D/g, '')).filter(Boolean)
+      );
+      const failedIndices = new Set(
+        failedList.map((f) => f.index).filter((n): n is number => typeof n === 'number')
+      );
+
+      const failedEntries: Array<{ order: QuickOrderDraft; reason: string }> = [...invalidEntries];
+      const succeededOrders: QuickOrderDraft[] = [];
+
+      validOrders.forEach((order, idx) => {
+        const phoneKey = cleanStandalonePhone(order.customerPhone).replace(/\D/g, '');
+        const serverFail = failedList.find(
+          (f) =>
+            (typeof f.index === 'number' && f.index === idx) ||
+            (f.phone && cleanStandalonePhone(f.phone).replace(/\D/g, '') === phoneKey)
+        );
+        if (serverFail || failedIndices.has(idx) || failedPhones.has(phoneKey)) {
+          failedEntries.push({
+            order: { ...order, lastError: serverFail?.error || 'فشل تسجيل هذا الطلب' },
+            reason: serverFail?.error || 'فشل تسجيل هذا الطلب',
+          });
+        } else {
+          succeededOrders.push(order);
+        }
+      });
+
+      const submittedOrders: SubmittedOrderRef[] = succeededOrders.map((order, idx) => ({
         trackingNumber: res.trackingNumbers[idx] || '',
         customerName: order.customerName,
         customerPhone: order.customerPhone,
@@ -820,7 +1044,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       }));
       const totalCod = submittedOrders.reduce((s, r) => s + r.codAmount, 0);
 
-      ordersToSend.forEach((order) => {
+      succeededOrders.forEach((order) => {
         saveLocalRecipient({
           phone: order.customerPhone,
           name: order.customerName,
@@ -859,13 +1083,56 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
 
       setActiveDispatch(nextDispatch);
       saveStoredDispatch(nextDispatch);
+
+      const failedMap = new Map(failedEntries.map((x) => [x.order.localId, x.order]));
+      const succeededIds = new Set(succeededOrders.map((o) => o.localId));
+
       if (clearQueue) {
-        const sentIds = new Set(ordersToSend.map((o) => o.localId));
-        setQueuedOrders((prev) => prev.filter((o) => !sentIds.has(o.localId)));
+        setQueuedOrders((prev) => {
+          const updated = prev
+            .filter((o) => !succeededIds.has(o.localId))
+            .map((o) => failedMap.get(o.localId) || o);
+          // Also keep failed orders that came from the current draft form
+          failedEntries.forEach((fe) => {
+            if (!updated.some((u) => u.localId === fe.order.localId)) {
+              updated.push(fe.order);
+            }
+          });
+          return updated;
+        });
         resetDraftForm(true);
+      } else if (failedEntries.length > 0) {
+        setQueuedOrders((prev) => {
+          const next = [...prev];
+          failedEntries.forEach((fe) => {
+            const idx = next.findIndex((u) => u.localId === fe.order.localId);
+            if (idx >= 0) next[idx] = fe.order;
+            else next.push(fe.order);
+          });
+          return next;
+        });
       }
+
+      if (failedEntries.length > 0) {
+        setBatchResultBanner({
+          succeededCount: succeededOrders.length,
+          failedCount: failedEntries.length,
+          failedItems: failedEntries.map((x) => ({
+            label: x.order.customerName || x.order.customerPhone || 'طلب',
+            reason: x.reason,
+          })),
+        });
+        onShowToast(`نجح ${succeededOrders.length} / فشل ${failedEntries.length} (الفاشلة محفوظة للتعديل)`);
+      } else {
+        setBatchResultBanner({
+          succeededCount: succeededOrders.length,
+          failedCount: 0,
+          failedItems: [],
+        });
+        onShowToast(res.message);
+      }
+
       onOrdersSubmitted?.();
-      onShowToast(res.message);
 
       if (res.batchIds.length > 0) {
         void refreshBatchStatus(res.batchIds);
@@ -873,6 +1140,36 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : 'تعذر إرسال الطلبات حالياً';
       setFormError(msg);
+      const allFailed = [
+        ...validOrders.map((o) => ({ order: { ...o, lastError: msg }, reason: msg })),
+        ...invalidEntries,
+      ];
+      setBatchResultBanner({
+        succeededCount: 0,
+        failedCount: allFailed.length,
+        failedItems: allFailed.map((x) => ({
+          label: x.order.customerName || x.order.customerPhone || 'طلب',
+          reason: x.reason,
+        })),
+      });
+      if (!clearQueue) {
+        setQueuedOrders((prev) => {
+          const next = [...prev];
+          allFailed.forEach((fe) => {
+            const idx = next.findIndex((u) => u.localId === fe.order.localId);
+            if (idx >= 0) next[idx] = fe.order;
+            else next.push(fe.order);
+          });
+          return next;
+        });
+      } else {
+        setQueuedOrders((prev) =>
+          prev.map((item) => {
+            const f = allFailed.find((x) => x.order.localId === item.localId);
+            return f ? f.order : item;
+          })
+        );
+      }
       onShowToast(msg);
     } finally {
       setSubmitting(false);
@@ -882,7 +1179,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   const toQuickDraftsFromBulk = (bulkItems: BulkOrderFinalItem[]): QuickOrderDraft[] =>
     bulkItems.map((it) => ({
       localId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      customerPhone: it.customerPhone,
+      customerPhone: cleanStandalonePhone(it.customerPhone).replace(/\D/g, ''),
       customerName: it.customerName,
       governorateId: it.governorateId || governorateId || governorates[0]?.id || '',
       areaId: it.areaId,
@@ -891,6 +1188,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       lat: it.lat,
       lng: it.lng,
       contentDescription: it.contentDescription,
+      quantity: Math.max(1, it.quantity || 1),
       paymentMethod: it.paymentMethod,
       codAmount: it.codAmount,
       notes: it.notes,
@@ -1271,25 +1569,80 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
         )}
       </section>
 
+      {/* Batch Result Summary Banner (Succeeded X / Failed Y + server reason) */}
+      {batchResultBanner && (
+        <section
+          className={`rounded-2xl p-3.5 border space-y-2 ${
+            batchResultBanner.failedCount > 0
+              ? 'bg-amber-500/10 border-amber-500/45'
+              : 'bg-secondary/10 border-secondary/35'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+              <span className="text-secondary">نجح {batchResultBanner.succeededCount}</span>
+              <span className="text-on-surface-variant">/</span>
+              <span
+                className={
+                  batchResultBanner.failedCount > 0 ? 'text-error' : 'text-on-surface-variant'
+                }
+              >
+                فشل {batchResultBanner.failedCount}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBatchResultBanner(null)}
+              aria-label="إغلاق الملخص"
+              className="w-7 h-7 rounded-lg bg-surface-container-high text-on-surface-variant flex items-center justify-center"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {batchResultBanner.failedItems.length > 0 && (
+            <ul className="space-y-1 text-[11px] text-amber-200">
+              {batchResultBanner.failedItems.map((fi, i) => (
+                <li key={`${fi.label}-${i}`} className="flex items-start gap-1.5 leading-snug">
+                  <AlertCircle className="w-3.5 h-3.5 text-error shrink-0 mt-0.5" />
+                  <span>
+                    <strong>{fi.label}:</strong> {fi.reason}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
       {/* Main Quick Order Form */}
       <form
         onSubmit={handleSubmitBatch}
         className="bg-surface-container rounded-2xl p-4 lg:p-5 shadow-md space-y-4"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {/* 1. Customer Phone (First for instant lookup) */}
+          {/* 1. Customer Phone (First for instant lookup + Saved Customer Picker) */}
           <div className="flex flex-col gap-1.5">
             <label className="text-xs font-semibold text-on-surface-variant flex items-center justify-between gap-1">
               <span className="flex items-center gap-1">
                 <span>رقم موبايل العميل</span>
                 <span className="text-error font-bold">*</span>
               </span>
-              {lookupLoading && (
-                <span className="text-[10px] text-primary flex items-center gap-1">
-                  <RefreshCw className="w-3 h-3 animate-spin" />
-                  <span>جاري البحث...</span>
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                {lookupLoading && (
+                  <span className="text-[10px] text-primary flex items-center gap-1">
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                    <span>بحث...</span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={handleOpenCustomerPicker}
+                  className="px-2 py-0.5 rounded-md bg-primary/15 hover:bg-primary/25 text-primary text-[10px] font-bold flex items-center gap-1 transition-colors"
+                >
+                  <Users className="w-3 h-3 shrink-0" />
+                  <span>عميل سابق</span>
+                </button>
+              </div>
             </label>
             <div className="relative flex items-center" dir="ltr">
               <input
@@ -1328,6 +1681,63 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
             />
           </div>
         </div>
+
+        {/* Multi-Match Saved Customer Picker */}
+        {pickerOpen && (
+          <div className="rounded-xl bg-surface-container-low border border-primary/30 p-3 space-y-2 shadow-lg">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-primary flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {recipientMatches.length > 0
+                    ? `اختر العميل المطلوب (${recipientMatches.length})`
+                    : 'لا يوجد عملاء سابقون محفوظون بعد'}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setPickerOpen(false)}
+                aria-label="إغلاق القائمة"
+                className="w-6 h-6 rounded-md bg-surface-container-high text-on-surface-variant flex items-center justify-center"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {recipientMatches.length > 0 && (
+              <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                {recipientMatches.map((cand, idx) => {
+                  const regionLabel = [
+                    cand.areaName || (cand.areaId ? areaNameMap.get(cand.areaId) : ''),
+                    cand.governorateName ||
+                      (cand.governorateId ? govNameMap.get(cand.governorateId) : ''),
+                  ]
+                    .filter(Boolean)
+                    .join(' - ');
+                  const shortAddr = (cand.streetAddress || cand.address || '').slice(0, 48);
+                  return (
+                    <button
+                      key={`${cand.phone || idx}-${idx}`}
+                      type="button"
+                      onClick={() => applyRecipientCandidate(cand, true)}
+                      className="w-full text-right rounded-lg bg-surface-container-lowest hover:bg-primary/10 border border-outline-variant/15 hover:border-primary/40 px-3 py-2 transition-colors flex flex-col gap-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs font-bold text-on-surface">
+                        <span className="truncate">{cand.name || 'عميل سابق'}</span>
+                        <span className="font-telemetry text-secondary shrink-0" dir="ltr">
+                          {cand.phone || '—'}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-on-surface-variant">
+                        {regionLabel && <span className="text-primary font-semibold">{regionLabel}</span>}
+                        {shortAddr && <span className="truncate">{shortAddr}</span>}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* 3. Governorate & Area */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1465,20 +1875,33 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
           )}
         </div>
 
-        {/* 5. Content Description + Voice Dictation */}
+        {/* 5. Content Description + Quantity + Voice Dictation */}
         <div className="flex flex-col gap-1.5">
           <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1.5">
             <Package className="w-3.5 h-3.5 text-primary" />
-            <span>محتوى الطلب / إيه اللي جوه الأوردر</span>
+            <span>محتوى الطلب والعدد</span>
           </label>
           <div className="flex items-center gap-2">
             <input
               type="text"
               value={contentDescription}
               onChange={(e) => setContentDescription(e.target.value)}
-              placeholder="مثال: 2 تيشيرت أسود مقاس L + شنطة جلد"
+              placeholder="مثال: تيشيرت أسود مقاس L + شنطة جلد"
               className="flex-1 min-w-0 h-11 bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-right"
             />
+            <div className="w-20 h-11 bg-surface-container-lowest rounded-xl px-2 flex items-center gap-1 shrink-0">
+              <span className="text-[10px] font-semibold text-on-surface-variant shrink-0">عدد</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                min="1"
+                max="500"
+                value={quantityInput}
+                onChange={(e) => setQuantityInput(e.target.value)}
+                aria-label="الكمية"
+                className="w-full min-w-0 bg-transparent text-sm font-telemetry font-bold text-on-surface outline-none text-center"
+              />
+            </div>
             {voice.supported && (
               <button
                 type="button"
@@ -1717,9 +2140,15 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
                       {order.contentDescription && (
                         <span className="text-on-surface-variant truncate">
                           · {order.contentDescription}
+                          {order.quantity && order.quantity > 1 ? ` (عدد ${order.quantity})` : ''}
                         </span>
                       )}
                     </div>
+                    {order.lastError && (
+                      <p className="text-[10px] font-bold text-error leading-snug pt-0.5">
+                        سبب الفشل: {order.lastError}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
@@ -1821,32 +2250,32 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
               </p>
             )}
 
-            {/* Delivery Readiness Toggle */}
+            {/* Delivery Readiness Toggle (optimized for narrow 334px screens without ellipsis) */}
             <div className="space-y-1.5">
               <div className="grid grid-cols-2 gap-1.5 bg-surface-container-lowest p-1 rounded-xl">
                 <button
                   type="button"
                   onClick={() => setReadyForPickup(true)}
-                  className={`py-2 px-2.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`min-h-[40px] py-1.5 px-2 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-colors leading-tight text-center min-w-0 ${
                     readyForPickup
                       ? 'bg-secondary/20 text-secondary shadow-sm'
                       : 'text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
                   <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">جاهز للاستلام فوراً</span>
+                  <span className="whitespace-normal">جاهز للاستلام فوراً</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setReadyForPickup(false)}
-                  className={`py-2 px-2.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`min-h-[40px] py-1.5 px-2 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-colors leading-tight text-center min-w-0 ${
                     !readyForPickup
                       ? 'bg-amber-500/20 text-amber-400 shadow-sm'
                       : 'text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
                   <Clock className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">تجهيز كمسودة (غير جاهز بعد)</span>
+                  <span className="whitespace-normal">تجهيز كمسودة</span>
                 </button>
               </div>
               {!readyForPickup && (

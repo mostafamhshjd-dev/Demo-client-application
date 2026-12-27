@@ -2,16 +2,24 @@ import {
   AlertTriangle,
   CheckCircle2,
   ClipboardPaste,
+  Link2,
+  MapPin,
   Send,
   ShoppingCart,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AreaOption, GovernorateOption } from '../types/logistics';
-import { formatCleanNumber, normalizePhoneDigits } from '../utils/formatters';
-import { BulkParsedOrder, parseBulkWhatsAppOrders } from '../utils/whatsappParser';
+import { formatCleanNumber } from '../utils/formatters';
+import { loadSmartDefaults, saveSmartDefaults } from '../utils/orderStorage';
+import {
+  BulkParsedOrder,
+  cleanStandalonePhone,
+  isPositiveId,
+  parseBulkWhatsAppOrders,
+} from '../utils/whatsappParser';
 
 export interface BulkOrderFinalItem {
   customerName: string;
@@ -20,6 +28,7 @@ export interface BulkOrderFinalItem {
   areaId: string;
   address: string;
   contentDescription: string;
+  quantity: number;
   paymentMethod: 'cod' | 'prepaid';
   codAmount: number;
   notes: string;
@@ -45,8 +54,10 @@ interface EditableBulkRow {
   customerPhone: string;
   governorateId: string;
   areaId: string;
+  regionMatchedFromText: boolean;
   address: string;
   contentDescription: string;
+  quantityInput: string;
   paymentMethod: 'cod' | 'prepaid';
   codInput: string;
   notes: string;
@@ -57,17 +68,44 @@ interface EditableBulkRow {
 
 function toEditableRow(
   parsed: BulkParsedOrder,
-  defaultGovId: string,
-  defaultAreaId: string
+  validGovs: GovernorateOption[],
+  validAreas: AreaOption[],
+  fallbackGovId: string,
+  fallbackAreaId: string
 ): EditableBulkRow {
+  const singleGovId = validGovs.length === 1 ? validGovs[0].id : '';
+  const resolvedGovId = isPositiveId(parsed.governorateId)
+    ? parsed.governorateId!
+    : isPositiveId(fallbackGovId)
+    ? fallbackGovId
+    : singleGovId;
+
+  let resolvedAreaId = '';
+  const govAreas = resolvedGovId
+    ? validAreas.filter((a) => !a.governorateId || a.governorateId === resolvedGovId)
+    : validAreas;
+  if (isPositiveId(parsed.areaId)) {
+    resolvedAreaId = parsed.areaId!;
+  } else if (govAreas.length === 1) {
+    resolvedAreaId = govAreas[0].id;
+  } else if (
+    !parsed.regionMatchedFromText &&
+    isPositiveId(fallbackAreaId) &&
+    govAreas.some((a) => a.id === fallbackAreaId)
+  ) {
+    resolvedAreaId = fallbackAreaId;
+  }
+
   return {
     localId: parsed.localId,
     customerName: parsed.name || '',
     customerPhone: parsed.phone || '',
-    governorateId: parsed.governorateId || defaultGovId || '',
-    areaId: parsed.areaId || (parsed.governorateId ? '' : defaultAreaId || ''),
+    governorateId: resolvedGovId,
+    areaId: resolvedAreaId,
+    regionMatchedFromText: Boolean(parsed.regionMatchedFromText),
     address: parsed.address || '',
     contentDescription: parsed.contentDescription || '',
+    quantityInput: String(Math.max(1, parsed.quantity || 1)),
     paymentMethod: parsed.paymentMethod || 'cod',
     codInput:
       parsed.paymentMethod === 'prepaid'
@@ -92,38 +130,139 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
   onAddAllToCart,
   onSubmitAllNow,
 }) => {
+  const validGovernorates = useMemo(
+    () => governorates.filter((g) => isPositiveId(g.id)),
+    [governorates]
+  );
+  const validAreas = useMemo(() => {
+    const govIds = new Set(validGovernorates.map((g) => g.id));
+    return areas.filter(
+      (a) => isPositiveId(a.id) && (!a.governorateId || govIds.size === 0 || govIds.has(a.governorateId))
+    );
+  }, [areas, validGovernorates]);
+
+  const savedDefaults = useMemo(() => loadSmartDefaults(), []);
+
+  const [bulkGovId, setBulkGovId] = useState<string>(() => {
+    if (isPositiveId(defaultGovernorateId) && validGovernorates.some((g) => g.id === defaultGovernorateId)) {
+      return defaultGovernorateId;
+    }
+    if (
+      isPositiveId(savedDefaults.governorateId) &&
+      validGovernorates.some((g) => g.id === savedDefaults.governorateId)
+    ) {
+      return savedDefaults.governorateId!;
+    }
+    if (validGovernorates.length === 1) {
+      return validGovernorates[0].id;
+    }
+    return '';
+  });
+
+  const [bulkAreaId, setBulkAreaId] = useState<string>(() => {
+    if (isPositiveId(defaultAreaId) && validAreas.some((a) => a.id === defaultAreaId)) {
+      return defaultAreaId;
+    }
+    if (isPositiveId(savedDefaults.areaId) && validAreas.some((a) => a.id === savedDefaults.areaId)) {
+      return savedDefaults.areaId!;
+    }
+    const targetGovId =
+      isPositiveId(defaultGovernorateId) && validGovernorates.some((g) => g.id === defaultGovernorateId)
+        ? defaultGovernorateId
+        : validGovernorates.length === 1
+        ? validGovernorates[0].id
+        : '';
+    if (targetGovId) {
+      const govAreas = validAreas.filter((a) => !a.governorateId || a.governorateId === targetGovId);
+      if (govAreas.length === 1) return govAreas[0].id;
+    }
+    return '';
+  });
+
+  // Auto-select single governorate and single area if loaded asynchronously or changed
+  useEffect(() => {
+    if (validGovernorates.length === 1 && bulkGovId !== validGovernorates[0].id) {
+      setBulkGovId(validGovernorates[0].id);
+    }
+  }, [validGovernorates, bulkGovId]);
+
+  useEffect(() => {
+    if (!isPositiveId(bulkGovId)) return;
+    const govAreas = validAreas.filter((a) => !a.governorateId || a.governorateId === bulkGovId);
+    if (govAreas.length === 1 && bulkAreaId !== govAreas[0].id) {
+      setBulkAreaId(govAreas[0].id);
+    }
+  }, [validAreas, bulkGovId, bulkAreaId]);
+
   const [rawText, setRawText] = useState('');
   const [rows, setRows] = useState<EditableBulkRow[]>([]);
   const [parseError, setParseError] = useState<string | null>(null);
+  const [appliedBanner, setAppliedBanner] = useState<string | null>(null);
 
-  const handleAnalyze = () => {
-    setParseError(null);
-    if (!rawText.trim()) {
-      setParseError('الصق رسالة واحدة أو عدة أوردرات أولاً');
-      return;
-    }
-    const parsed = parseBulkWhatsAppOrders(rawText, governorates, areas);
+  const bulkAreaOptions = useMemo(() => {
+    if (!bulkGovId) return validAreas;
+    return validAreas.filter((a) => !a.governorateId || a.governorateId === bulkGovId);
+  }, [validAreas, bulkGovId]);
+
+  const runAnalysis = (textToParse: string) => {
+    const parsed = parseBulkWhatsAppOrders(textToParse, validGovernorates, validAreas);
     if (parsed.length === 0) {
       setParseError('لم يتم العثور على طلبات واضحة للتحليل');
       return;
     }
-    setRows(parsed.map((p) => toEditableRow(p, defaultGovernorateId, defaultAreaId)));
+    setParseError(null);
+    setRows(
+      parsed.map((p) =>
+        toEditableRow(p, validGovernorates, validAreas, bulkGovId, bulkAreaId)
+      )
+    );
+  };
+
+  const handleAnalyze = () => {
+    setAppliedBanner(null);
+    if (!rawText.trim()) {
+      setParseError('الصق رسالة واحدة أو عدة أوردرات أولاً');
+      return;
+    }
+    runAnalysis(rawText);
   };
 
   const handlePasteFromClipboard = async () => {
+    setAppliedBanner(null);
     try {
       const text = await navigator.clipboard?.readText();
       if (text && text.trim()) {
         setRawText(text);
-        const parsed = parseBulkWhatsAppOrders(text, governorates, areas);
-        if (parsed.length > 0) {
-          setRows(parsed.map((p) => toEditableRow(p, defaultGovernorateId, defaultAreaId)));
-          setParseError(null);
-        }
+        runAnalysis(text);
       }
     } catch {
       setParseError('تعذر القراءة من الحافظة تلقائياً — الصق النص في المربع أدناه');
     }
+  };
+
+  const handleApplyRegionToAll = () => {
+    if (!isPositiveId(bulkGovId)) {
+      setParseError('اختر المحافظة الافتراضية من باقتك أولاً');
+      return;
+    }
+    saveSmartDefaults({
+      governorateId: bulkGovId,
+      areaId: isPositiveId(bulkAreaId) ? bulkAreaId : undefined,
+    });
+    setRows((prev) =>
+      prev.map((row) => ({
+        ...row,
+        governorateId: bulkGovId,
+        areaId: isPositiveId(bulkAreaId) ? bulkAreaId : row.governorateId === bulkGovId ? row.areaId : '',
+        regionMatchedFromText: true,
+      }))
+    );
+    setParseError(null);
+    const govName = validGovernorates.find((g) => g.id === bulkGovId)?.name || '';
+    const areaName = validAreas.find((a) => a.id === bulkAreaId)?.name || '';
+    setAppliedBanner(
+      `تم تطبيق (${[govName, areaName].filter(Boolean).join(' - ')}) على ${rows.length} طلب`
+    );
   };
 
   const updateRow = (localId: string, patch: Partial<EditableBulkRow>) => {
@@ -140,44 +279,56 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
     let incompleteCount = 0;
     let totalCod = 0;
     const flags = rows.map((row) => {
-      const cleanPhone = normalizePhoneDigits(row.customerPhone).replace(/\D/g, '');
-      const missingPhone = cleanPhone.length < 8;
+      const cleanPhone = cleanStandalonePhone(row.customerPhone).replace(/\D/g, '');
+      const missingPhone = cleanPhone.length < 10;
       const missingAddress = row.address.trim().length < 3;
-      const missingName = row.customerName.trim().length === 0;
-      if (missingPhone || missingAddress) incompleteCount += 1;
+      const hasValidGov = isPositiveId(row.governorateId);
+      const govHasAreas =
+        hasValidGov &&
+        validAreas.some((a) => !a.governorateId || a.governorateId === row.governorateId);
+      const missingRegion =
+        !hasValidGov ||
+        (!row.regionMatchedFromText && govHasAreas && !isPositiveId(row.areaId));
+      const qty = Math.max(1, parseInt(row.quantityInput || '1', 10) || 1);
+      if (missingPhone || missingAddress || missingRegion) incompleteCount += 1;
       const cod =
         row.paymentMethod === 'prepaid'
           ? 0
-          : Math.max(0, parseFloat(normalizePhoneDigits(row.codInput || '0')) || 0);
+          : Math.max(0, parseFloat(row.codInput.replace(/[^\d.]/g, '') || '0') || 0);
       totalCod += cod;
-      return { missingPhone, missingAddress, missingName, cod };
+      return { missingPhone, missingAddress, missingRegion, qty, cod, cleanPhone };
     });
     return { incompleteCount, totalCod, flags };
-  }, [rows]);
+  }, [rows, validAreas]);
 
   const buildFinalItems = (): BulkOrderFinalItem[] | null => {
     if (rows.length === 0) return null;
     if (analyzed.incompleteCount > 0) {
       setParseError(
-        `يوجد ${analyzed.incompleteCount} طلب ينقصه رقم الموبايل أو العنوان — أكمل الحقول المميزة باللون الأصفر أولاً`
+        `يوجد ${analyzed.incompleteCount} طلب غير مكتمل — أكمل الموبايل أو العنوان أو اختر المحافظة/المنطقة من باقتك أولاً`
       );
       return null;
     }
     setParseError(null);
-    return rows.map((row, i) => ({
-      customerName: row.customerName.trim() || 'عميل',
-      customerPhone: normalizePhoneDigits(row.customerPhone),
-      governorateId: row.governorateId || defaultGovernorateId || governorates[0]?.id || '',
-      areaId: row.areaId,
-      address: row.address.trim(),
-      contentDescription: row.contentDescription.trim(),
-      paymentMethod: row.paymentMethod,
-      codAmount: analyzed.flags[i].cod,
-      notes: row.notes.trim(),
-      mapsUrl: row.mapsUrl,
-      lat: row.lat,
-      lng: row.lng,
-    }));
+    return rows.map((row, i) => {
+      const flag = analyzed.flags[i];
+      const baseContent = row.contentDescription.trim();
+      return {
+        customerName: row.customerName.trim() || 'عميل',
+        customerPhone: flag.cleanPhone,
+        governorateId: row.governorateId,
+        areaId: isPositiveId(row.areaId) ? row.areaId : '',
+        address: row.address.trim(),
+        contentDescription: baseContent,
+        quantity: flag.qty,
+        paymentMethod: row.paymentMethod,
+        codAmount: flag.cod,
+        notes: row.notes.trim(),
+        mapsUrl: row.mapsUrl,
+        lat: row.lat,
+        lng: row.lng,
+      };
+    });
   };
 
   return (
@@ -194,7 +345,7 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                 لصق قائمة واتساب متعددة
               </h2>
               <p className="text-[11px] text-on-surface-variant truncate">
-                الصق رسالة واحدة أو 5–30 طلب (سطر لكل طلب أو مفصولة بسطر فارغ / ---)
+                مطابقة تلقائية مع محافظات ومناطق باقتك فقط · استخراج الاسم والعدد والسعر والملاحظات
               </p>
             </div>
           </div>
@@ -210,6 +361,77 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {/* Default Package Region Quick Bar */}
+          {validGovernorates.length > 0 && (
+            <div className="rounded-xl bg-surface-container-low border border-outline-variant/20 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs font-bold text-on-surface">
+                <span className="flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-secondary" />
+                  <span>المحافظة والمنطقة الافتراضية (من باقتك)</span>
+                </span>
+                {validGovernorates.length === 1 && (
+                  <span className="text-[10px] font-semibold text-secondary">
+                    تم التحديد تلقائياً
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <select
+                  value={bulkGovId}
+                  onChange={(e) => {
+                    const nextGov = e.target.value;
+                    setBulkGovId(nextGov);
+                    setBulkAreaId('');
+                    saveSmartDefaults({
+                      governorateId: isPositiveId(nextGov) ? nextGov : undefined,
+                      areaId: undefined,
+                    });
+                  }}
+                  className="sm:col-span-4 h-9 bg-surface-container-lowest rounded-lg px-2 text-xs text-on-surface outline-none text-right"
+                >
+                  <option value="">اختر المحافظة...</option>
+                  {validGovernorates.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={bulkAreaId}
+                  onChange={(e) => {
+                    const nextArea = e.target.value;
+                    setBulkAreaId(nextArea);
+                    if (isPositiveId(bulkGovId)) {
+                      saveSmartDefaults({
+                        governorateId: bulkGovId,
+                        areaId: isPositiveId(nextArea) ? nextArea : undefined,
+                      });
+                    }
+                  }}
+                  className="sm:col-span-4 h-9 bg-surface-container-lowest rounded-lg px-2 text-xs text-on-surface outline-none text-right"
+                >
+                  <option value="">اختر المنطقة (اختياري)...</option>
+                  {bulkAreaOptions.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleApplyRegionToAll}
+                  disabled={rows.length === 0 || !isPositiveId(bulkGovId)}
+                  className="sm:col-span-4 h-9 px-3 rounded-lg bg-secondary/20 hover:bg-secondary/30 text-secondary text-xs font-bold transition-colors disabled:opacity-45 whitespace-nowrap"
+                >
+                  تطبيق على الكل
+                </button>
+              </div>
+              {appliedBanner && (
+                <p className="text-[11px] font-semibold text-secondary">{appliedBanner}</p>
+              )}
+            </div>
+          )}
+
           {/* Input box */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -228,7 +450,7 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
               placeholder={
-                'مثال:\nأحمد علي 01012345678 مدينة نصر شارع عباس العقاد عمارة 5 - تيشيرت - 250 ج\nسارة محمود 01234567890 المعادي شارع 9 شقة 3 - شنطة - 350 ج'
+                'مثال:\nأحمد علي 01012345678 مدينة نصر شارع عباس العقاد عمارة 5 - تيشيرت عدد 2 - 450 ج - لو مقفول واتساب\nسارة محمود 01234567890 العاشر من رمضان مجاورة 3 - شنطة - 350 ج'
               }
               className="w-full rounded-xl bg-surface-container-lowest text-on-surface text-xs p-3 outline-none focus:ring-2 focus:ring-primary/40 placeholder:text-outline resize-y text-right leading-relaxed"
             />
@@ -269,12 +491,17 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
               <div className="space-y-2.5">
                 {rows.map((row, idx) => {
                   const flag = analyzed.flags[idx];
-                  const isIncomplete = flag.missingPhone || flag.missingAddress;
+                  const isIncomplete = flag.missingPhone || flag.missingAddress || flag.missingRegion;
                   const rowAreas = row.governorateId
-                    ? areas.filter(
+                    ? validAreas.filter(
                         (a) => !a.governorateId || a.governorateId === row.governorateId
                       )
-                    : areas;
+                    : validAreas;
+
+                  const missingParts: string[] = [];
+                  if (flag.missingPhone) missingParts.push('رقم الموبايل');
+                  if (flag.missingRegion) missingParts.push('اختر المحافظة/المنطقة من باقتك');
+                  if (flag.missingAddress) missingParts.push('العنوان');
 
                   return (
                     <div
@@ -285,26 +512,24 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                           : 'bg-surface-container-low border-outline-variant/20'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-xs font-bold">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold min-w-0">
                           <span className="font-telemetry text-secondary">#{idx + 1}</span>
                           {isIncomplete ? (
-                            <span className="text-amber-400 flex items-center gap-1 text-[11px]">
-                              <AlertTriangle className="w-3.5 h-3.5" />
-                              <span>
-                                ناقص:{' '}
-                                {[
-                                  flag.missingPhone ? 'رقم الموبايل' : '',
-                                  flag.missingAddress ? 'العنوان' : '',
-                                ]
-                                  .filter(Boolean)
-                                  .join(' و ')}
-                              </span>
+                            <span className="text-amber-300 flex items-center gap-1 text-[11px] leading-snug">
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                              <span>{missingParts.join(' · ')}</span>
                             </span>
                           ) : (
                             <span className="text-secondary flex items-center gap-1 text-[11px]">
-                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                               <span>جاهز</span>
+                            </span>
+                          )}
+                          {row.mapsUrl && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-primary/15 text-primary text-[10px] font-semibold">
+                              <Link2 className="w-3 h-3" />
+                              <span>رابط خريطة</span>
                             </span>
                           )}
                         </div>
@@ -312,12 +537,13 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                           type="button"
                           onClick={() => removeRow(row.localId)}
                           aria-label="حذف"
-                          className="w-7 h-7 rounded-lg bg-error/10 hover:bg-error/20 text-error flex items-center justify-center"
+                          className="w-7 h-7 rounded-lg bg-error/10 hover:bg-error/20 text-error flex items-center justify-center shrink-0"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
 
+                      {/* Row 1: Name & Phone */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <input
                           type="text"
@@ -343,21 +569,26 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                         />
                       </div>
 
+                      {/* Row 2: Governorate & Area (strictly from package) */}
                       <div className="grid grid-cols-2 gap-2">
                         <select
                           value={row.governorateId}
                           onChange={(e) => {
                             const nextGov = e.target.value;
-                            const firstArea = areas.find((a) => a.governorateId === nextGov);
                             updateRow(row.localId, {
                               governorateId: nextGov,
-                              areaId: firstArea ? firstArea.id : '',
+                              areaId: '',
+                              regionMatchedFromText: isPositiveId(nextGov),
                             });
                           }}
-                          className="h-9 bg-surface-container-lowest rounded-lg px-2 text-xs text-on-surface outline-none text-right"
+                          className={`h-9 bg-surface-container-lowest rounded-lg px-2 text-xs text-on-surface outline-none text-right ${
+                            flag.missingRegion && !isPositiveId(row.governorateId)
+                              ? 'ring-1 ring-amber-400'
+                              : ''
+                          }`}
                         >
-                          <option value="">المحافظة</option>
-                          {governorates.map((g) => (
+                          <option value="">المحافظة *</option>
+                          {validGovernorates.map((g) => (
                             <option key={g.id} value={g.id}>
                               {g.name}
                             </option>
@@ -365,8 +596,18 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                         </select>
                         <select
                           value={row.areaId}
-                          onChange={(e) => updateRow(row.localId, { areaId: e.target.value })}
-                          className="h-9 bg-surface-container-lowest rounded-lg px-2 text-xs text-on-surface outline-none text-right"
+                          onChange={(e) => {
+                            const nextArea = e.target.value;
+                            const parent = validAreas.find((a) => a.id === nextArea)?.governorateId;
+                            updateRow(row.localId, {
+                              areaId: nextArea,
+                              governorateId: parent || row.governorateId,
+                              regionMatchedFromText: isPositiveId(nextArea) || isPositiveId(row.governorateId),
+                            });
+                          }}
+                          className={`h-9 bg-surface-container-lowest rounded-lg px-2 text-xs text-on-surface outline-none text-right ${
+                            flag.missingRegion ? 'ring-1 ring-amber-400' : ''
+                          }`}
                         >
                           <option value="">المنطقة</option>
                           {rowAreas.map((a) => (
@@ -377,11 +618,12 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                         </select>
                       </div>
 
+                      {/* Row 3: Address */}
                       <input
                         type="text"
                         value={row.address}
                         onChange={(e) => updateRow(row.localId, { address: e.target.value })}
-                        placeholder="العنوان التفصيلي *"
+                        placeholder="العنوان التفصيلي / العلامة المميزة *"
                         className={`w-full h-9 bg-surface-container-lowest rounded-lg px-2.5 text-xs text-on-surface outline-none text-right ${
                           flag.missingAddress
                             ? 'ring-1 ring-amber-400'
@@ -389,6 +631,7 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                         }`}
                       />
 
+                      {/* Row 4: Content + Quantity + COD/Prepaid */}
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                         <input
                           type="text"
@@ -397,8 +640,23 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                             updateRow(row.localId, { contentDescription: e.target.value })
                           }
                           placeholder="محتوى الطلب"
-                          className="sm:col-span-7 h-9 bg-surface-container-lowest rounded-lg px-2.5 text-xs text-on-surface outline-none focus:ring-1 focus:ring-primary/50 text-right"
+                          className="sm:col-span-5 h-9 bg-surface-container-lowest rounded-lg px-2.5 text-xs text-on-surface outline-none focus:ring-1 focus:ring-primary/50 text-right"
                         />
+                        <div className="sm:col-span-2 flex items-center gap-1 bg-surface-container-lowest rounded-lg px-2 h-9">
+                          <span className="text-[10px] text-on-surface-variant shrink-0">عدد</span>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min="1"
+                            max="500"
+                            value={row.quantityInput}
+                            onChange={(e) =>
+                              updateRow(row.localId, { quantityInput: e.target.value })
+                            }
+                            aria-label="العدد"
+                            className="w-full min-w-0 bg-transparent text-xs font-telemetry font-bold text-on-surface outline-none text-center"
+                          />
+                        </div>
                         <div className="sm:col-span-5 flex items-center gap-1.5">
                           <input
                             type="number"
@@ -413,7 +671,7 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                                 codInput: e.target.value,
                               })
                             }
-                            placeholder={`المبلغ (${currencySymbol})`}
+                            placeholder={`السعر (${currencySymbol})`}
                             className="flex-1 min-w-0 h-9 bg-surface-container-lowest rounded-lg px-2.5 text-xs font-telemetry font-bold text-on-surface outline-none text-left disabled:opacity-55"
                           />
                           <button
@@ -435,6 +693,15 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                           </button>
                         </div>
                       </div>
+
+                      {/* Row 5: Notes */}
+                      <input
+                        type="text"
+                        value={row.notes}
+                        onChange={(e) => updateRow(row.localId, { notes: e.target.value })}
+                        placeholder="ملاحظات للمندوب (مثال: لو مقفول واتساب، قبل المغرب...)"
+                        className="w-full h-8 bg-surface-container-lowest rounded-lg px-2.5 text-[11px] text-on-surface outline-none focus:ring-1 focus:ring-primary/50 text-right"
+                      />
                     </div>
                   );
                 })}

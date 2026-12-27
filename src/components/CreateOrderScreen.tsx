@@ -1262,6 +1262,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             lat: it.lat,
             lng: it.lng,
             contentDescription: it.contentDescription,
+            quantity: Math.max(1, it.pieces || 1),
             paymentMethod: it.paymentMethod,
             codAmount: isPrepaidPayment(it.paymentMethod) ? 0 : it.codAmount,
             shippingFee: it.shippingFee,
@@ -1468,7 +1469,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       intakeType: isSingleMap ? 'pickup' : intakeType,
       serviceId: serviceId || undefined,
       weight,
-      pieces: 1,
+      pieces: Math.max(1, it.quantity || 1),
       paymentMethod: it.paymentMethod,
       codAmount: it.codAmount,
       contentDescription: it.contentDescription,
@@ -2856,26 +2857,26 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setReadyForPickup(true)}
-                  className={`py-2 px-2.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`min-h-[40px] py-1.5 px-2 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-colors leading-tight text-center min-w-0 ${
                     readyForPickup
                       ? 'bg-secondary/20 text-secondary shadow-sm'
                       : 'text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
                   <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">جاهز للاستلام فوراً</span>
+                  <span className="whitespace-normal">جاهز للاستلام فوراً</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setReadyForPickup(false)}
-                  className={`py-2 px-2.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                  className={`min-h-[40px] py-1.5 px-2 rounded-lg text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-colors leading-tight text-center min-w-0 ${
                     !readyForPickup
                       ? 'bg-amber-500/20 text-amber-400 shadow-sm'
                       : 'text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
                   <Clock className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">تجهيز كمسودة (غير جاهز بعد)</span>
+                  <span className="whitespace-normal">تجهيز كمسودة</span>
                 </button>
               </div>
             )}
