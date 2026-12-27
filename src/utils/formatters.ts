@@ -270,7 +270,7 @@ export function buildCustomerWhatsAppMessage(params: CustomerWhatsAppParams): st
     } else {
       lines.push('المبلغ المطلوب تحصيله: مصاريف الشحن فقط');
     }
-  } else if (method === 'prepaid' || codVal <= 0) {
+  } else if (method === 'prepaid') {
     lines.push('المبلغ المطلوب تحصيله: *مدفوع مسبقاً*');
   } else {
     lines.push(`المبلغ المطلوب تحصيله: ${formatCleanNumber(codVal)} ${currency}`);

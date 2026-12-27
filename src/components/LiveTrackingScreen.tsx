@@ -386,6 +386,7 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
       contentDescription: shipment.contentDescription,
       paymentMethod: shipment.paymentMethod,
       codAmount: shipment.totalAmount,
+      shippingFee: shipment.shippingFee,
       currencySymbol: activeCurrency,
       branding: activeBranding,
       companyName: shipment.companyName,
@@ -413,14 +414,31 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
   const courierName = shipment?.courierName || liveTrack?.courierName;
   const courierPhone = shipment?.courierPhone || liveTrack?.courierPhone;
 
-  const progressWidth =
-    shipment?.statusKey === 'delivered'
-      ? 'w-full'
-      : shipment?.statusKey === 'in_transit'
-      ? 'w-3/4'
-      : shipment?.statusKey === 'returned' || shipment?.statusKey === 'cancelled'
-      ? 'w-1/2'
-      : 'w-1/4';
+  const isShipmentTransit = shipment
+    ? isSingleMap
+      ? [5, 6, 7].includes(shipment.statusId)
+      : shipment.statusKey === 'in_transit'
+    : false;
+  const isShipmentDelivered = shipment
+    ? isSingleMap
+      ? [8, 10].includes(shipment.statusId)
+      : shipment.statusKey === 'delivered'
+    : false;
+  const isShipmentReturnedOrCancelled = shipment
+    ? isSingleMap
+      ? [9, 11, 12, 13, 14].includes(shipment.statusId) || shipment.statusKey === 'cancelled'
+      : shipment.statusKey === 'returned' || shipment.statusKey === 'cancelled'
+    : false;
+
+  const progressWidth = isShipmentDelivered
+    ? 'w-full'
+    : isShipmentTransit
+    ? 'w-3/4'
+    : isShipmentReturnedOrCancelled
+    ? 'w-1/2'
+    : isSingleMap && shipment && (shipment.courierId || courierName)
+    ? 'w-2/4'
+    : 'w-1/4';
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex flex-col">
@@ -557,14 +575,18 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                     <div className="flex items-center justify-between">
                       <span
                         className={`text-xs font-bold flex items-center gap-1.5 ${
-                          shipment.statusKey === 'returned' || shipment.statusKey === 'cancelled'
+                          isShipmentReturnedOrCancelled
                             ? 'text-error'
-                            : 'text-secondary'
+                            : isShipmentTransit
+                            ? 'text-tertiary'
+                            : isShipmentDelivered
+                            ? 'text-secondary'
+                            : 'text-primary'
                         }`}
                       >
-                        {shipment.statusKey === 'returned' || shipment.statusKey === 'cancelled' ? (
+                        {isShipmentReturnedOrCancelled ? (
                           <AlertTriangle className="w-4 h-4" />
-                        ) : shipment.statusKey === 'delivered' ? (
+                        ) : isShipmentDelivered ? (
                           <CheckCircle2 className="w-4 h-4" />
                         ) : (
                           <Truck className="w-4 h-4" />
@@ -1007,6 +1029,15 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                         {formatCleanNumber(shipment.totalAmount)} {activeCurrency}
                       </span>
                     </div>
+                    {[8, 10].includes(shipment.statusId) &&
+                      typeof shipment.collectedAmount === 'number' && (
+                        <div className="flex items-center justify-between text-on-surface-variant pt-1 border-t border-outline-variant/10">
+                          <span>المحصّل فعلياً:</span>
+                          <span className="font-telemetry font-bold text-secondary">
+                            {formatCleanNumber(shipment.collectedAmount)} {activeCurrency}
+                          </span>
+                        </div>
+                      )}
                   </div>
                 </div>
 

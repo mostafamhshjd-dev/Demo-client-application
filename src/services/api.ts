@@ -475,6 +475,7 @@ async function apiRequest<T = Record<string, unknown>>(
   const isFailedStatus =
     !response.ok ||
     json.status === 'error' ||
+    json.status === 'fail' ||
     json.status === false ||
     json.success === false ||
     json.ok === false;
@@ -853,13 +854,33 @@ function mapShipment(raw: Record<string, unknown>, fallbackCurrency?: string): S
   const rawShipmentValue = firstDefinedNum(raw.shipment_value, raw.order_value, raw.amount);
   const collectedAmount = firstDefinedNum(raw.collected_amount);
 
+  const paymentRaw = str(
+    raw.payment_mode || raw.payment_method || raw.payment_type
+  ).toLowerCase();
+  const isPrepaidFlag = boolVal(raw.is_prepaid);
+
   // Never derive payable order amount from collected_amount (which is 0 until delivered).
+  const firstPositiveAmount =
+    (rawTotalOrderAmount !== undefined && rawTotalOrderAmount > 0
+      ? rawTotalOrderAmount
+      : undefined) ??
+    (rawCodAmount !== undefined && rawCodAmount > 0 ? rawCodAmount : undefined) ??
+    (rawTotalAmount !== undefined && rawTotalAmount > 0 ? rawTotalAmount : undefined);
+
   const totalAmount =
-    rawTotalOrderAmount ??
-    rawCodAmount ??
-    rawTotalAmount ??
-    rawShipmentValue ??
-    0;
+    paymentRaw === 'prepaid_full'
+      ? 0
+      : paymentRaw === 'prepaid_customer_shipping'
+      ? firstPositiveAmount ?? shippingFee
+      : firstPositiveAmount ??
+        (rawShipmentValue !== undefined && rawShipmentValue > 0
+          ? rawShipmentValue
+          : undefined) ??
+        rawTotalOrderAmount ??
+        rawCodAmount ??
+        rawTotalAmount ??
+        rawShipmentValue ??
+        0;
 
   const shipmentValue =
     rawShipmentValue !== undefined
@@ -867,11 +888,6 @@ function mapShipment(raw: Record<string, unknown>, fallbackCurrency?: string): S
       : rawCodAmount !== undefined
       ? rawCodAmount
       : totalAmount;
-
-  const paymentRaw = str(
-    raw.payment_mode || raw.payment_method || raw.payment_type
-  ).toLowerCase();
-  const isPrepaidFlag = boolVal(raw.is_prepaid);
 
   const paymentMethod: PaymentMethod =
     paymentRaw === 'prepaid_full'
@@ -881,15 +897,17 @@ function mapShipment(raw: Record<string, unknown>, fallbackCurrency?: string): S
       : paymentRaw.includes('prepaid') || paymentRaw === '0' || isPrepaidFlag === true
       ? totalAmount > 0 && shipmentValue === 0 && shippingFee > 0
         ? 'prepaid_customer_shipping'
+        : totalAmount > 0 && isPrepaidFlag !== true && !paymentRaw.includes('prepaid')
+        ? 'cod'
         : 'prepaid'
       : totalAmount > 0
       ? 'cod'
       : paymentRaw === 'cod' || paymentRaw.includes('cash')
       ? 'cod'
       : totalAmount === 0 &&
-        (rawShipmentValue ?? 0) === 0 &&
-        (rawCodAmount ?? 0) === 0 &&
-        (rawTotalOrderAmount ?? 0) === 0
+        (rawTotalOrderAmount === 0 ||
+          (rawTotalOrderAmount === undefined && rawCodAmount === 0)) &&
+        (rawCodAmount ?? 0) === 0
       ? 'prepaid'
       : 'cod';
 
@@ -954,14 +972,17 @@ function mapShipment(raw: Record<string, unknown>, fallbackCurrency?: string): S
     createdAt: str(raw.created_at || raw.date || raw.created_at_formatted, ''),
     etaLabel: str(raw.eta || raw.expected_delivery || '', ''),
     courierId: (() => {
+      const courierObj = raw.courier as Record<string, unknown> | undefined;
       const cId = nonEmptyStr(
         raw.courier_id,
         raw.driver_id,
         raw.delegate_id,
         raw.assigned_courier_id,
-        (raw.courier as Record<string, unknown> | undefined)?.id
+        raw.assigned_to,
+        courierObj?.id,
+        courierObj?.courier_id
       );
-      return cId && cId !== '0' ? cId : undefined;
+      return cId && cId !== '0' && cId.toLowerCase() !== 'null' ? cId : undefined;
     })(),
     courierName: str(raw.courier_name || raw.driver_name || raw.delegate_name, ''),
     courierPhone: str(
@@ -2900,7 +2921,10 @@ export async function submitQuickOrderBatch(
 
     if (batchIdsSet.size === 0 && trackingSet.size === 0) {
       throw new ApiError(
-        str(res.message || data.message || res.error, 'لم يؤكد الخادم تسجيل الطلبات — يرجى المحاولة مرة أخرى'),
+        str(
+          res.message || data.message || res.error || data.error,
+          'لم يؤكد الخادم تسجيل الطلبات — يرجى المحاولة مرة أخرى'
+        ),
         500
       );
     }

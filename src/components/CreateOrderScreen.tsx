@@ -1442,7 +1442,12 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 
       if (failed.length === 0) {
         onShowToast(`تم إصدار جميع الأوردرات بنجاح (${succeeded.length})`);
+      } else if (succeeded.length === 0) {
+        const firstErr = failed[0]?.error || 'تعذر تسجيل الطلبات';
+        setSubmitError(firstErr);
+        onShowToast(`تعذر إرسال الطلبات (${failed.length}): ${firstErr}`);
       } else {
+        setSubmitError(`نجح ${succeeded.length} · تعذر ${failed.length}: ${failed[0].error}`);
         onShowToast(`نجح ${succeeded.length} · تعذر ${failed.length} (محفوظة في السلة)`);
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
