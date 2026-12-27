@@ -7,5 +7,10 @@ export const CLIENT_POLL_SECONDS = 60; // غيّر إلى 15 عند النقل �
 
 export const CLIENT_POLL_MS = CLIENT_POLL_SECONDS * 1000;
 
+/** مدة التحديث التلقائي لشاشة التتبع المباشر في وضع single_map أثناء الحالات النشطة */
+export const SINGLE_MAP_LIVE_POLL_SECONDS = 12;
+
+export const SINGLE_MAP_LIVE_POLL_MS = SINGLE_MAP_LIVE_POLL_SECONDS * 1000;
+
 /** مدة الحماية (Cooldown) بين طلبات التحديث اليدوي بالمللي ثانية */
 export const MANUAL_REFRESH_COOLDOWN_MS = 3000;

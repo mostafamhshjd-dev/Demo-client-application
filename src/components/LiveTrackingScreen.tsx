@@ -26,7 +26,12 @@ import {
   XCircle,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CLIENT_POLL_MS, CLIENT_POLL_SECONDS } from '../config/polling';
+import {
+  CLIENT_POLL_MS,
+  CLIENT_POLL_SECONDS,
+  SINGLE_MAP_LIVE_POLL_MS,
+  SINGLE_MAP_LIVE_POLL_SECONDS,
+} from '../config/polling';
 import { useRefreshCooldown } from '../hooks/useRefreshCooldown';
 import { useSolarMapTheme } from '../hooks/useSolarMapTheme';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
@@ -50,8 +55,10 @@ import {
 import {
   buildCustomerWhatsAppMessage,
   buildCustomerWhatsAppUrl,
+  computeSingleMapFinancials,
   formatCleanNumber,
   formatMerchantStatusLabel,
+  formatTimelineDateTime,
 } from '../utils/formatters';
 import { attachEsriWithOsmFallback } from '../utils/leafletTiles';
 import { createShipmentPinIcon, getShipmentPinVisual } from '../utils/mapMarkers';
@@ -147,7 +154,7 @@ const ShipmentLeafletCanvas: React.FC<ShipmentLeafletCanvasProps> = ({
     const titleColor = mode === 'live' ? '#0EA5E9' : visual.color;
 
     const popupHtml = `
-      <div style="text-align:right;min-width:170px;">
+      <div dir="rtl" style="text-align:right;min-width:170px;font-family:'Cairo','Tajawal',system-ui,sans-serif;">
         <div style="font-weight:800;font-size:13px;color:${titleColor};margin-bottom:4px;">${
           mode === 'live' ? '🛵' : visual.emoji
         } ${escapeHtml(label)}</div>
@@ -167,7 +174,9 @@ const ShipmentLeafletCanvas: React.FC<ShipmentLeafletCanvasProps> = ({
           updatedAt
             ? `<div style="font-size:11px;color:#94a3b8;margin-bottom:3px;">${
                 mode === 'locked' ? 'وقت التثبيت' : 'آخر تحديث'
-              }: ${escapeHtml(updatedAt)}</div>`
+              }: <span dir="ltr" style="display:inline-block;">${escapeHtml(
+                formatTimelineDateTime(updatedAt)
+              )}</span></div>`
             : ''
         }
         <div style="font-size:10px;color:#94a3b8;direction:ltr;text-align:right;">${lat.toFixed(5)}, ${lng.toFixed(5)}</div>
@@ -337,12 +346,45 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
   const effectiveMapMode = effectiveMapLocation.mode;
   const trackingNumberForRefresh = shipment?.trackingNumber || '';
 
+  const isShipmentTransit = shipment
+    ? isSingleMap
+      ? [5, 6, 7].includes(shipment.statusId)
+      : shipment.statusKey === 'in_transit'
+    : false;
+  const isShipmentDelivered = shipment
+    ? isSingleMap
+      ? [8, 10].includes(shipment.statusId)
+      : shipment.statusKey === 'delivered'
+    : false;
+  const isShipmentReturnedOrCancelled = shipment
+    ? isSingleMap
+      ? [9, 11, 12, 13, 14].includes(shipment.statusId) || shipment.statusKey === 'cancelled'
+      : shipment.statusKey === 'returned' || shipment.statusKey === 'cancelled'
+    : false;
+
+  const isTerminalState = isShipmentDelivered || isShipmentReturnedOrCancelled;
+  const activePollSeconds = isSingleMap ? SINGLE_MAP_LIVE_POLL_SECONDS : CLIENT_POLL_SECONDS;
+  const activePollMs = isSingleMap ? SINGLE_MAP_LIVE_POLL_MS : CLIENT_POLL_MS;
+
   useVisibilityPolling({
-    enabled: liveMapEnabled && effectiveMapMode === 'live' && Boolean(trackingNumberForRefresh),
+    enabled:
+      liveMapEnabled &&
+      effectiveMapMode === 'live' &&
+      Boolean(trackingNumberForRefresh) &&
+      (!isSingleMap || !isTerminalState),
     onPoll: () => refreshLiveLocation(trackingNumberForRefresh),
     lastFetchAtRef,
-    intervalMs: CLIENT_POLL_MS,
+    intervalMs: activePollMs,
   });
+
+  const singleMapFinancials = useMemo(
+    () => (isSingleMap && shipment ? computeSingleMapFinancials(shipment) : null),
+    [isSingleMap, shipment]
+  );
+
+  const effectiveCustomerDue = singleMapFinancials
+    ? singleMapFinancials.totalDue
+    : shipment?.totalAmount ?? 0;
 
   const handleAddNote = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -385,11 +427,12 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
       customerName: shipment.customerName,
       contentDescription: shipment.contentDescription,
       paymentMethod: shipment.paymentMethod,
-      codAmount: shipment.totalAmount,
+      codAmount: effectiveCustomerDue,
       shippingFee: shipment.shippingFee,
       currencySymbol: activeCurrency,
       branding: activeBranding,
       companyName: shipment.companyName,
+      isSingleMap,
     });
     if (navigator.share) {
       navigator
@@ -408,27 +451,20 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
   };
 
   const canCancel = shipment ? shipment.statusId === 1 || shipment.statusId === 2 : false;
-  const timeline = shipment?.timeline.length
-    ? shipment.timeline
-    : liveTrack?.timeline || [];
+  const shipmentTimeline = shipment?.timeline || [];
+  const trackTimeline = liveTrack?.timeline || [];
+  const shipmentTimelineAllGeneric =
+    shipmentTimeline.length > 0 &&
+    shipmentTimeline.every((s) => !s.title || s.title.trim() === 'تحديث حالة الشحنة');
+  const trackTimelineHasReal = trackTimeline.some(
+    (s) => s.title && s.title.trim() !== 'تحديث حالة الشحنة'
+  );
+  const timeline =
+    shipmentTimeline.length > 0 && !(shipmentTimelineAllGeneric && trackTimelineHasReal)
+      ? shipmentTimeline
+      : trackTimeline;
   const courierName = shipment?.courierName || liveTrack?.courierName;
   const courierPhone = shipment?.courierPhone || liveTrack?.courierPhone;
-
-  const isShipmentTransit = shipment
-    ? isSingleMap
-      ? [5, 6, 7].includes(shipment.statusId)
-      : shipment.statusKey === 'in_transit'
-    : false;
-  const isShipmentDelivered = shipment
-    ? isSingleMap
-      ? [8, 10].includes(shipment.statusId)
-      : shipment.statusKey === 'delivered'
-    : false;
-  const isShipmentReturnedOrCancelled = shipment
-    ? isSingleMap
-      ? [9, 11, 12, 13, 14].includes(shipment.statusId) || shipment.statusKey === 'cancelled'
-      : shipment.statusKey === 'returned' || shipment.statusKey === 'cancelled'
-    : false;
 
   const progressWidth = isShipmentDelivered
     ? 'w-full'
@@ -756,12 +792,14 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                               {effectiveMapLocation.updatedAt && (
                                 <span className="font-telemetry">
                                   {isLockedMode ? 'وقت التثبيت:' : 'آخر تحديث:'}{' '}
-                                  {effectiveMapLocation.updatedAt}
+                                  <span dir="ltr" className="inline-block">
+                                    {formatTimelineDateTime(effectiveMapLocation.updatedAt)}
+                                  </span>
                                 </span>
                               )}
-                              {isLiveMode && (
+                              {isLiveMode && (!isSingleMap || !isTerminalState) && (
                                 <span className="text-secondary font-semibold">
-                                  تحديث تلقائي كل {CLIENT_POLL_SECONDS} ث
+                                  تحديث تلقائي كل {activePollSeconds} ث
                                 </span>
                               )}
                             </div>
@@ -931,20 +969,29 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                               step.state === 'active' ? 'p-2.5 rounded-lg bg-surface-container-high' : ''
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
                               <span
                                 className={`text-xs font-bold ${
                                   step.state === 'active' ? 'text-primary' : 'text-on-surface'
                                 }`}
                               >
-                                {step.title}
+                                {isSingleMap &&
+                                step.statusId !== undefined &&
+                                (!step.title || step.title.trim() === 'تحديث حالة الشحنة')
+                                  ? formatMerchantStatusLabel({
+                                      isSingleMap: true,
+                                      statusId: step.statusId,
+                                      statusLabel: step.title,
+                                    })
+                                  : step.title}
                               </span>
                               <span
+                                dir="ltr"
                                 className={`text-[11px] font-telemetry shrink-0 ${
                                   step.state === 'active' ? 'text-secondary font-bold' : 'text-on-surface-variant'
                                 }`}
                               >
-                                {step.time}
+                                {isSingleMap ? formatTimelineDateTime(step.time) : step.time}
                               </span>
                             </div>
                             {step.description && (
@@ -987,19 +1034,25 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
 
                 {/* Financial Breakdown Card (Dynamic Currency) */}
                 <div className="bg-surface-container rounded-xl p-4 shadow-md flex flex-col gap-2.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <Banknote className="w-5 h-5 text-tertiary shrink-0" />
                       <h3 className="text-sm font-bold text-on-surface">المبالغ والتحصيل</h3>
                     </div>
                     <span
                       className={`text-xs font-bold ${
-                        shipment.paymentMethod === 'cod' || shipment.totalAmount > 0
+                        isSingleMap && singleMapFinancials
+                          ? singleMapFinancials.totalDue > 0
+                            ? 'text-tertiary'
+                            : 'text-secondary'
+                          : shipment.paymentMethod === 'cod' || shipment.totalAmount > 0
                           ? 'text-tertiary'
                           : 'text-secondary'
                       }`}
                     >
-                      {shipment.paymentMethod === 'prepaid_full'
+                      {isSingleMap && singleMapFinancials
+                        ? singleMapFinancials.paymentLabel
+                        : shipment.paymentMethod === 'prepaid_full'
                         ? 'مدفوع مسبقاً بالكامل'
                         : shipment.paymentMethod === 'prepaid_customer_shipping'
                         ? 'مدفوع مسبقاً (الشحن فقط)'
@@ -1009,36 +1062,104 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex flex-col gap-2 pt-1 text-xs">
-                    <div className="flex items-center justify-between text-on-surface-variant">
-                      <span>قيمة الشحنة:</span>
-                      <span className="font-telemetry font-semibold text-on-surface">
-                        {formatCleanNumber(shipment.shipmentValue)} {activeCurrency}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-on-surface-variant">
-                      <span>رسوم الشحن:</span>
-                      <span className="font-telemetry font-semibold text-on-surface">
-                        {formatCleanNumber(shipment.shippingFee)} {activeCurrency}
-                      </span>
-                    </div>
-                    <div className="h-[1px] bg-surface-container-highest my-0.5" />
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-on-surface">الإجمالي المطلوب تحصيله:</span>
-                      <span className="font-telemetry text-base text-secondary font-bold">
-                        {formatCleanNumber(shipment.totalAmount)} {activeCurrency}
-                      </span>
-                    </div>
-                    {[8, 10].includes(shipment.statusId) &&
-                      typeof shipment.collectedAmount === 'number' && (
-                        <div className="flex items-center justify-between text-on-surface-variant pt-1 border-t border-outline-variant/10">
-                          <span>المحصّل فعلياً:</span>
-                          <span className="font-telemetry font-bold text-secondary">
-                            {formatCleanNumber(shipment.collectedAmount)} {activeCurrency}
+                  {isSingleMap && singleMapFinancials ? (
+                    <div className="flex flex-col gap-2 pt-1 text-xs">
+                      <div className="flex items-center justify-between text-on-surface-variant gap-2">
+                        <span>قيمة الشحنة:</span>
+                        <span className="font-telemetry font-semibold text-on-surface">
+                          {formatCleanNumber(singleMapFinancials.orderAmount)} {activeCurrency}
+                          {(shipment.paymentMethod === 'prepaid_customer_shipping' ||
+                            shipment.paymentMethod === 'prepaid_full') && (
+                            <span className="text-[11px] text-secondary mr-1">(مدفوع مسبقاً)</span>
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-on-surface-variant gap-2">
+                        <span>رسوم الشحن:</span>
+                        <span className="font-telemetry font-semibold text-on-surface">
+                          {formatCleanNumber(singleMapFinancials.shippingFee)} {activeCurrency}
+                          {singleMapFinancials.isShippingOnMerchant &&
+                            shipment.paymentMethod !== 'prepaid_full' && (
+                              <span className="text-[11px] text-amber-300 mr-1">
+                                ({shipment.shippingPayer === 'free' ? 'مجاني' : 'على المتجر'})
+                              </span>
+                            )}
+                        </span>
+                      </div>
+                      <div className="h-[1px] bg-surface-container-highest my-0.5" />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-on-surface">
+                          الإجمالي المطلوب تحصيله من العميل:
+                        </span>
+                        <span className="font-telemetry text-base text-secondary font-bold">
+                          {formatCleanNumber(singleMapFinancials.totalDue)} {activeCurrency}
+                          {singleMapFinancials.dueSubtitle && (
+                            <span className="text-[11px] font-semibold text-on-surface-variant mr-1">
+                              ({singleMapFinancials.dueSubtitle})
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      {typeof singleMapFinancials.merchantNet === 'number' && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-on-surface-variant pt-1.5 border-t border-outline-variant/10">
+                          <span>صافي مستحقات المتجر:</span>
+                          <span
+                            className={`font-telemetry font-bold ${
+                              singleMapFinancials.merchantNet < 0 ? 'text-amber-300' : 'text-primary'
+                            }`}
+                          >
+                            {formatCleanNumber(singleMapFinancials.merchantNet)} {activeCurrency}
+                            {shipment.paymentMethod === 'prepaid_full' &&
+                              singleMapFinancials.merchantNet < 0 && (
+                                <span className="text-[11px] font-normal text-on-surface-variant mr-1">
+                                  (يُخصم الشحن)
+                                </span>
+                              )}
                           </span>
                         </div>
                       )}
-                  </div>
+                      {[8, 10].includes(shipment.statusId) &&
+                        typeof shipment.collectedAmount === 'number' && (
+                          <div className="flex items-center justify-between text-on-surface-variant pt-1 border-t border-outline-variant/10">
+                            <span>المحصّل فعلياً:</span>
+                            <span className="font-telemetry font-bold text-secondary">
+                              {formatCleanNumber(shipment.collectedAmount)} {activeCurrency}
+                            </span>
+                          </div>
+                        )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-2 pt-1 text-xs">
+                      <div className="flex items-center justify-between text-on-surface-variant">
+                        <span>قيمة الشحنة:</span>
+                        <span className="font-telemetry font-semibold text-on-surface">
+                          {formatCleanNumber(shipment.shipmentValue)} {activeCurrency}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-on-surface-variant">
+                        <span>رسوم الشحن:</span>
+                        <span className="font-telemetry font-semibold text-on-surface">
+                          {formatCleanNumber(shipment.shippingFee)} {activeCurrency}
+                        </span>
+                      </div>
+                      <div className="h-[1px] bg-surface-container-highest my-0.5" />
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-on-surface">الإجمالي المطلوب تحصيله:</span>
+                        <span className="font-telemetry text-base text-secondary font-bold">
+                          {formatCleanNumber(shipment.totalAmount)} {activeCurrency}
+                        </span>
+                      </div>
+                      {[8, 10].includes(shipment.statusId) &&
+                        typeof shipment.collectedAmount === 'number' && (
+                          <div className="flex items-center justify-between text-on-surface-variant pt-1 border-t border-outline-variant/10">
+                            <span>المحصّل فعلياً:</span>
+                            <span className="font-telemetry font-bold text-secondary">
+                              {formatCleanNumber(shipment.collectedAmount)} {activeCurrency}
+                            </span>
+                          </div>
+                        )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Bottom Action Triggers */}
@@ -1051,11 +1172,12 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                         customerName: shipment.customerName,
                         contentDescription: shipment.contentDescription,
                         paymentMethod: shipment.paymentMethod,
-                        codAmount: shipment.totalAmount,
+                        codAmount: effectiveCustomerDue,
                         shippingFee: shipment.shippingFee,
                         currencySymbol: activeCurrency,
                         branding: activeBranding,
                         companyName: shipment.companyName,
+                        isSingleMap,
                       })}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -1259,7 +1381,9 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                 {effectiveMapLocation.updatedAt && (
                   <span className="font-telemetry">
                     {effectiveMapLocation.mode === 'locked' ? 'وقت التثبيت:' : 'آخر تحديث:'}{' '}
-                    {effectiveMapLocation.updatedAt}
+                    <span dir="ltr" className="inline-block">
+                      {formatTimelineDateTime(effectiveMapLocation.updatedAt)}
+                    </span>
                   </span>
                 )}
               </div>

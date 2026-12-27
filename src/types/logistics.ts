@@ -22,6 +22,7 @@ export interface TrackingStep {
   description: string;
   time: string;
   state: 'completed' | 'active' | 'pending';
+  statusId?: number;
 }
 
 export type ShipmentMapMode = 'live' | 'locked' | 'none';
@@ -49,6 +50,10 @@ export interface Shipment {
   shipmentValue: number;
   shippingFee: number;
   totalAmount: number;
+  orderAmount?: number;
+  totalDueFromCustomer?: number;
+  merchantNetAmount?: number;
+  shippingPayer?: 'customer' | 'merchant' | 'free';
   collectedAmount?: number;
   currencySymbol?: string;
   createdAt: string;

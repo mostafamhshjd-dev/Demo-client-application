@@ -30,6 +30,7 @@ import {
 import { BranchMode, RouteId, Shipment, TenantBranding } from '../types/logistics';
 import {
   buildCustomerWhatsAppUrl,
+  computeSingleMapFinancials,
   formatCleanNumber,
   formatMerchantStatusLabel,
 } from '../utils/formatters';
@@ -446,25 +447,33 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex flex-col items-end shrink-0">
-                        <div className="flex items-baseline gap-1">
-                          <span className="font-telemetry text-lg font-bold text-secondary">
-                            {formatCleanNumber(s.totalAmount)}
-                          </span>
-                          <span className="text-[11px] text-on-surface-variant">
-                            {s.currencySymbol || listCurrency}
-                          </span>
-                        </div>
-                        <span className="text-[11px] text-on-surface-variant">
-                          {s.paymentMethod === 'prepaid_full'
-                            ? 'مدفوع مسبقاً بالكامل'
-                            : s.paymentMethod === 'prepaid_customer_shipping'
-                            ? 'مدفوع مسبقاً (الشحن فقط)'
-                            : s.paymentMethod === 'prepaid' && s.totalAmount <= 0
-                            ? 'مدفوع مسبقاً'
-                            : 'الدفع عند الاستلام'}
-                        </span>
-                      </div>
+                      {(() => {
+                        const fin = isSingleMap ? computeSingleMapFinancials(s) : null;
+                        const displayAmount = fin ? fin.totalDue : s.totalAmount;
+                        return (
+                          <div className="flex flex-col items-end shrink-0">
+                            <div className="flex items-baseline gap-1">
+                              <span className="font-telemetry text-lg font-bold text-secondary">
+                                {formatCleanNumber(displayAmount)}
+                              </span>
+                              <span className="text-[11px] text-on-surface-variant">
+                                {s.currencySymbol || listCurrency}
+                              </span>
+                            </div>
+                            <span className="text-[11px] text-on-surface-variant">
+                              {fin
+                                ? fin.paymentLabel
+                                : s.paymentMethod === 'prepaid_full'
+                                ? 'مدفوع مسبقاً بالكامل'
+                                : s.paymentMethod === 'prepaid_customer_shipping'
+                                ? 'مدفوع مسبقاً (الشحن فقط)'
+                                : s.paymentMethod === 'prepaid' && s.totalAmount <= 0
+                                ? 'مدفوع مسبقاً'
+                                : 'الدفع عند الاستلام'}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div className="flex items-center justify-between pt-1.5 text-on-surface-variant text-xs border-t border-outline-variant/10">
@@ -496,11 +505,14 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
                         customerName: s.customerName,
                         contentDescription: s.contentDescription,
                         paymentMethod: s.paymentMethod,
-                        codAmount: s.totalAmount,
+                        codAmount: isSingleMap
+                          ? computeSingleMapFinancials(s).totalDue
+                          : s.totalAmount,
                         shippingFee: s.shippingFee,
                         currencySymbol: s.currencySymbol || listCurrency,
                         branding,
                         companyName: s.companyName,
+                        isSingleMap,
                       })}
                       target="_blank"
                       rel="noopener noreferrer"

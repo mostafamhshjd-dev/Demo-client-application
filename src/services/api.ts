@@ -658,10 +658,36 @@ function mapStatusKey(
   return 'other';
 }
 
+const TIMELINE_STATUS_FALLBACK: Record<number, string> = {
+  1: 'طلب جديد',
+  2: 'بانتظار الاستلام',
+  3: 'تم التعيين لمندوب',
+  4: 'المندوب في طريقه للاستلام',
+  5: 'تم الاستلام من التاجر',
+  6: 'في طريقه للعميل',
+  7: 'خارج للتوصيل',
+  8: 'تم التسليم',
+  9: 'مؤجل',
+  10: 'تسليم جزئي',
+  11: 'مرتجع',
+  12: 'مرفوض',
+  13: 'ملغي',
+  14: 'مرتجع للتاجر',
+};
+
+function isGenericTimelineTitle(text: string): boolean {
+  const clean = text.trim();
+  return !clean || clean === 'تحديث حالة الشحنة' || clean === 'تحديث';
+}
+
 function mapTimeline(rawList: unknown): TrackingStep[] {
   if (!Array.isArray(rawList)) return [];
   return rawList.map((item, idx) => {
     const obj = (item || {}) as Record<string, unknown>;
+    const statusObj =
+      obj.status && typeof obj.status === 'object'
+        ? (obj.status as Record<string, unknown>)
+        : undefined;
     const isLast = idx === rawList.length - 1;
     const rawState = str(obj.state).toLowerCase();
     const state: TrackingStep['state'] =
@@ -672,11 +698,81 @@ function mapTimeline(rawList: unknown): TrackingStep[] {
         : isLast
         ? 'active'
         : 'completed';
+
+    const rawStatusId = firstDefinedNum(
+      obj.status_id,
+      obj.new_status_id,
+      obj.to_status_id,
+      statusObj?.id
+    );
+    const statusId =
+      rawStatusId !== undefined && Number.isFinite(rawStatusId) && rawStatusId > 0
+        ? Math.round(rawStatusId)
+        : undefined;
+
+    const statusStr = typeof obj.status === 'string' ? obj.status : '';
+    const candidateTitle = nonEmptyStr(
+      obj.status_name,
+      obj.new_status_name,
+      obj.to_status_name,
+      obj.status_label,
+      obj.new_status_label,
+      obj.to_status_label,
+      obj.status_text,
+      obj.status_ar,
+      obj.title_ar,
+      obj.title,
+      obj.label,
+      obj.action_label,
+      obj.name,
+      statusObj?.name_ar,
+      statusObj?.name,
+      statusObj?.label,
+      statusObj?.title,
+      statusObj?.status_name,
+      statusStr,
+      obj.event,
+      obj.action
+    );
+
+    const rawDescription = nonEmptyStr(
+      obj.description,
+      obj.notes,
+      obj.note,
+      obj.details,
+      obj.comment,
+      obj.reason,
+      obj.message
+    );
+
+    let title = candidateTitle && !isGenericTimelineTitle(candidateTitle) ? candidateTitle : '';
+    if (!title && statusId !== undefined && TIMELINE_STATUS_FALLBACK[statusId]) {
+      title = TIMELINE_STATUS_FALLBACK[statusId];
+    }
+    if (!title && rawDescription) {
+      title = rawDescription;
+    }
+    if (!title) {
+      title = candidateTitle || 'تحديث حالة الشحنة';
+    }
+
+    const description =
+      rawDescription && rawDescription.trim() !== title.trim() ? rawDescription : '';
+
     return {
-      title: str(obj.title || obj.status_name || obj.status || obj.event, 'تحديث حالة الشحنة'),
-      description: str(obj.description || obj.notes || obj.note || obj.details, ''),
-      time: str(obj.time || obj.created_at || obj.date || obj.timestamp, ''),
+      title,
+      description,
+      time: str(
+        obj.time ||
+          obj.created_at ||
+          obj.event_time ||
+          obj.date ||
+          obj.timestamp ||
+          obj.updated_at,
+        ''
+      ),
       state,
+      statusId,
     };
   });
 }
@@ -848,10 +944,51 @@ function mapShipment(raw: Record<string, unknown>, fallbackCurrency?: string): S
   const statusKey = mapStatusKey(statusId, statusLabel);
 
   const shippingFee = num(raw.shipping_fee ?? raw.delivery_fee ?? raw.shipping_cost, 0);
+  const rawOrderAmount = firstDefinedNum(raw.order_amount);
   const rawTotalOrderAmount = firstDefinedNum(raw.total_order_amount);
   const rawCodAmount = firstDefinedNum(raw.cod_amount);
   const rawTotalAmount = firstDefinedNum(raw.total_amount, raw.total, raw.cod_total);
-  const rawShipmentValue = firstDefinedNum(raw.shipment_value, raw.order_value, raw.amount);
+  const rawShipmentValue = firstDefinedNum(
+    raw.order_amount,
+    raw.shipment_value,
+    raw.order_value,
+    raw.amount
+  );
+  const rawTotalDueFromCustomer = firstDefinedNum(
+    raw.total_due_from_customer,
+    raw.customer_total_due,
+    raw.due_from_customer,
+    raw.amount_to_collect
+  );
+  const rawMerchantNet = firstDefinedNum(
+    raw.merchant_net,
+    raw.merchant_net_amount,
+    raw.net_amount,
+    raw.merchant_due,
+    raw.net_payout,
+    raw.store_net,
+    raw.seller_net,
+    raw.client_net
+  );
+  const rawShippingPayer = str(
+    raw.shipping_payer || raw.shipping_paid_by || raw.who_pays_shipping || ''
+  ).toLowerCase();
+  const shippingPayer: Shipment['shippingPayer'] =
+    boolVal(raw.free_shipping) === true || rawShippingPayer === 'free'
+      ? 'free'
+      : boolVal(raw.shipping_on_merchant) === true ||
+        boolVal(raw.merchant_pays_shipping) === true ||
+        rawShippingPayer === 'merchant' ||
+        rawShippingPayer === 'sender' ||
+        rawShippingPayer === 'store' ||
+        rawShippingPayer === 'seller'
+      ? 'merchant'
+      : rawShippingPayer === 'customer' ||
+        rawShippingPayer === 'recipient' ||
+        rawShippingPayer === 'receiver' ||
+        rawShippingPayer === 'buyer'
+      ? 'customer'
+      : undefined;
   const collectedAmount = firstDefinedNum(raw.collected_amount);
 
   const paymentRaw = str(
@@ -967,6 +1104,10 @@ function mapShipment(raw: Record<string, unknown>, fallbackCurrency?: string): S
     shipmentValue,
     shippingFee,
     totalAmount,
+    orderAmount: rawOrderAmount,
+    totalDueFromCustomer: rawTotalDueFromCustomer,
+    merchantNetAmount: rawMerchantNet,
+    shippingPayer,
     collectedAmount,
     currencySymbol,
     createdAt: str(raw.created_at || raw.date || raw.created_at_formatted, ''),
@@ -1050,7 +1191,15 @@ function mapShipment(raw: Record<string, unknown>, fallbackCurrency?: string): S
     ),
     notes: str(raw.notes || raw.merchant_note || raw.delivery_notes, ''),
     merchantNotes,
-    timeline: mapTimeline(raw.timeline || raw.history || raw.logs || raw.tracking_history),
+    timeline: mapTimeline(
+      raw.timeline ||
+        raw.status_history ||
+        raw.shipment_logs ||
+        raw.status_logs ||
+        raw.history ||
+        raw.logs ||
+        raw.tracking_history
+    ),
     canCancel: statusId === 1 || statusId === 2,
     mapLocation: parseMapLocation([raw], statusKey, statusLabel, statusId),
   };
@@ -1796,9 +1945,56 @@ export async function fetchShipmentDetails(id: string): Promise<Shipment> {
     );
   }
 
-  // Merge timeline if returned at top level of data
-  if (mapped.timeline.length === 0 && (data.timeline || data.history || data.logs)) {
-    mapped.timeline = mapTimeline(data.timeline || data.history || data.logs);
+  // Pick up unified financial fields if returned on top-level data wrapper
+  if (mapped.orderAmount === undefined) {
+    const topOrderAmount = firstDefinedNum(data.order_amount);
+    if (topOrderAmount !== undefined) mapped.orderAmount = topOrderAmount;
+  }
+  if (mapped.totalDueFromCustomer === undefined) {
+    const topTotalDue = firstDefinedNum(
+      data.total_due_from_customer,
+      data.customer_total_due,
+      data.due_from_customer,
+      data.amount_to_collect
+    );
+    if (topTotalDue !== undefined) mapped.totalDueFromCustomer = topTotalDue;
+  }
+  if (mapped.merchantNetAmount === undefined) {
+    const topMerchantNet = firstDefinedNum(
+      data.merchant_net,
+      data.merchant_net_amount,
+      data.net_amount,
+      data.merchant_due,
+      data.net_payout,
+      data.store_net,
+      data.seller_net,
+      data.client_net
+    );
+    if (topMerchantNet !== undefined) mapped.merchantNetAmount = topMerchantNet;
+  }
+  if (!mapped.shippingFee) {
+    const topShippingFee = firstDefinedNum(data.shipping_fee, data.delivery_fee, data.shipping_cost);
+    if (topShippingFee !== undefined) mapped.shippingFee = topShippingFee;
+  }
+
+  // Merge timeline if returned at top level of data or if mapped timeline only has generic titles
+  const topRawTimeline =
+    data.timeline ||
+    data.status_history ||
+    data.shipment_logs ||
+    data.status_logs ||
+    data.history ||
+    data.logs ||
+    data.tracking_history;
+  if (topRawTimeline) {
+    const topMapped = mapTimeline(topRawTimeline);
+    const mappedAllGeneric =
+      mapped.timeline.length > 0 &&
+      mapped.timeline.every((step) => isGenericTimelineTitle(step.title));
+    const topHasSpecific = topMapped.some((step) => !isGenericTimelineTitle(step.title));
+    if (mapped.timeline.length === 0 || (mappedAllGeneric && topHasSpecific)) {
+      mapped.timeline = topMapped;
+    }
   }
   mapped.mapLocation = parseMapLocation(
     [shipmentObj, data, res],
@@ -2255,7 +2451,19 @@ export async function trackShipmentByNumber(trackingNumber: string): Promise<Tra
     eta: str(shipmentObj.eta || data.eta, ''),
     location: legacyLocation,
     mapLocation,
-    timeline: mapTimeline(data.timeline || data.history || shipmentObj.timeline || []),
+    timeline: mapTimeline(
+      data.timeline ||
+        data.status_history ||
+        data.shipment_logs ||
+        data.status_logs ||
+        data.history ||
+        data.logs ||
+        shipmentObj.timeline ||
+        shipmentObj.status_history ||
+        shipmentObj.history ||
+        shipmentObj.logs ||
+        []
+    ),
   };
 }
 

@@ -1,5 +1,5 @@
 import { API_ORIGIN, getStoredTenantSlug } from '../services/api';
-import { PaymentMethod, TenantBranding } from '../types/logistics';
+import { PaymentMethod, Shipment, TenantBranding } from '../types/logistics';
 
 /**
  * Formats numbers cleanly without trailing `.00`, keeping decimals only when real.
@@ -217,6 +217,147 @@ export function getMerchantShippingDeduction(params: {
   return 0;
 }
 
+export interface SingleMapFinancialBreakdown {
+  orderAmount: number;
+  shippingFee: number;
+  totalDue: number;
+  merchantNet?: number;
+  paymentLabel: string;
+  dueSubtitle: string;
+  isShippingOnMerchant: boolean;
+}
+
+/**
+ * Computes authoritative financial breakdown for `single_map` delivery mode using unified
+ * server fields (`order_amount`, `shipping_fee`, `total_due_from_customer`, `payment_mode`).
+ */
+export function computeSingleMapFinancials(shipment: Shipment): SingleMapFinancialBreakdown {
+  const shippingFee = Math.max(0, Number(shipment.shippingFee) || 0);
+  const rawOrderAmount =
+    typeof shipment.orderAmount === 'number' && !Number.isNaN(shipment.orderAmount)
+      ? Math.max(0, shipment.orderAmount)
+      : Math.max(0, Number(shipment.shipmentValue) || 0);
+  const serverTotalDue =
+    typeof shipment.totalDueFromCustomer === 'number' && !Number.isNaN(shipment.totalDueFromCustomer)
+      ? Math.max(0, shipment.totalDueFromCustomer)
+      : undefined;
+  const serverMerchantNet =
+    typeof shipment.merchantNetAmount === 'number' && !Number.isNaN(shipment.merchantNetAmount)
+      ? shipment.merchantNetAmount
+      : undefined;
+  const payer = shipment.shippingPayer;
+  const method = shipment.paymentMethod;
+
+  if (method === 'prepaid_full') {
+    return {
+      orderAmount: rawOrderAmount,
+      shippingFee,
+      totalDue: 0,
+      merchantNet:
+        serverMerchantNet !== undefined
+          ? serverMerchantNet
+          : shippingFee > 0
+          ? -shippingFee
+          : 0,
+      paymentLabel: 'مدفوع بالكامل',
+      dueSubtitle: 'مدفوع بالكامل',
+      isShippingOnMerchant: true,
+    };
+  }
+
+  if (method === 'prepaid_customer_shipping') {
+    return {
+      orderAmount: rawOrderAmount,
+      shippingFee,
+      totalDue: serverTotalDue !== undefined ? serverTotalDue : shippingFee,
+      merchantNet: serverMerchantNet,
+      paymentLabel: 'مدفوع مسبقاً (الشحن فقط)',
+      dueSubtitle: 'رسوم الشحن فقط',
+      isShippingOnMerchant: false,
+    };
+  }
+
+  if (method === 'prepaid') {
+    const due = serverTotalDue !== undefined ? serverTotalDue : 0;
+    return {
+      orderAmount: rawOrderAmount,
+      shippingFee,
+      totalDue: due,
+      merchantNet: serverMerchantNet,
+      paymentLabel: due === 0 ? 'مدفوع بالكامل' : 'مدفوع مسبقاً',
+      dueSubtitle: due === 0 ? 'مدفوع بالكامل' : '',
+      isShippingOnMerchant: payer === 'merchant' || payer === 'free',
+    };
+  }
+
+  // Normal COD or store/free shipping
+  const inferredMerchantShipping =
+    payer === 'merchant' ||
+    payer === 'free' ||
+    (serverTotalDue !== undefined &&
+      rawOrderAmount > 0 &&
+      shippingFee > 0 &&
+      Math.abs(serverTotalDue - rawOrderAmount) < 0.01);
+
+  const totalDue =
+    serverTotalDue !== undefined
+      ? serverTotalDue
+      : inferredMerchantShipping
+      ? rawOrderAmount
+      : rawOrderAmount + shippingFee;
+
+  const merchantNet =
+    serverMerchantNet !== undefined
+      ? serverMerchantNet
+      : inferredMerchantShipping
+      ? Math.max(0, rawOrderAmount - shippingFee)
+      : rawOrderAmount > 0
+      ? rawOrderAmount
+      : undefined;
+
+  const paymentLabel = inferredMerchantShipping
+    ? payer === 'free'
+      ? 'الدفع عند الاستلام (شحن مجاني)'
+      : 'الدفع عند الاستلام (الشحن على المتجر)'
+    : 'الدفع عند الاستلام (COD)';
+
+  return {
+    orderAmount: rawOrderAmount,
+    shippingFee,
+    totalDue,
+    merchantNet,
+    paymentLabel,
+    dueSubtitle: inferredMerchantShipping ? 'قيمة الشحنة فقط' : '',
+    isShippingOnMerchant: inferredMerchantShipping,
+  };
+}
+
+/**
+ * Formats API timestamp strings clearly for LTR display (`YYYY-MM-DD HH:mm`).
+ */
+export function formatTimelineDateTime(raw: string): string {
+  const clean = (raw || '').trim();
+  if (!clean) return '—';
+
+  // Match common SQL / ISO strings: YYYY-MM-DD[ T]HH:mm(:ss)?
+  const sqlMatch = clean.match(/^(\d{4}-\d{2}-\d{2})[T\s]+(\d{2}:\d{2})(?::\d{2})?/);
+  if (sqlMatch) {
+    return `${sqlMatch[1]} ${sqlMatch[2]}`;
+  }
+
+  const parsed = new Date(clean);
+  if (!Number.isNaN(parsed.getTime())) {
+    const yyyy = parsed.getFullYear();
+    const mm = String(parsed.getMonth() + 1).padStart(2, '0');
+    const dd = String(parsed.getDate()).padStart(2, '0');
+    const hh = String(parsed.getHours()).padStart(2, '0');
+    const min = String(parsed.getMinutes()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd} ${hh}:${min}`;
+  }
+
+  return clean;
+}
+
 export interface CustomerWhatsAppParams {
   phone: string;
   trackingNumber: string;
@@ -229,6 +370,7 @@ export interface CustomerWhatsAppParams {
   branding?: TenantBranding | null;
   companyName?: string;
   tenantSlug?: string;
+  isSingleMap?: boolean;
 }
 
 export function buildCustomerWhatsAppMessage(params: CustomerWhatsAppParams): string {
@@ -255,25 +397,33 @@ export function buildCustomerWhatsAppMessage(params: CustomerWhatsAppParams): st
   }
 
   if (method === 'prepaid_full') {
-    lines.push('حالة الدفع: *مدفوع مسبقاً بالكامل*');
-    lines.push(`المبلغ المطلوب تحصيله عند الباب: 0 ${currency} (بدون أي مصاريف عند الاستلام)`);
+    lines.push('حالة الدفع: *مدفوع بالكامل*');
+    lines.push(`الإجمالي المطلوب من العميل: 0 ${currency} (بدون أي مصاريف عند الاستلام)`);
   } else if (method === 'prepaid_customer_shipping') {
-    lines.push('حالة الدفع: قيمة الطلب *مدفوع مسبقاً*');
+    lines.push('حالة الدفع: قيمة الطلب *مدفوعة مسبقاً*');
     if (shippingFee > 0) {
       lines.push(
-        `المبلغ المطلوب تحصيله: ${formatCleanNumber(shippingFee)} ${currency} (مصاريف الشحن فقط)`
+        `الإجمالي المطلوب من العميل: ${formatCleanNumber(shippingFee)} ${currency} (رسوم الشحن فقط)`
       );
     } else if (codVal > 0) {
       lines.push(
-        `المبلغ المطلوب تحصيله: ${formatCleanNumber(codVal)} ${currency} (مصاريف الشحن فقط)`
+        `الإجمالي المطلوب من العميل: ${formatCleanNumber(codVal)} ${currency} (رسوم الشحن فقط)`
       );
     } else {
-      lines.push('المبلغ المطلوب تحصيله: مصاريف الشحن فقط');
+      lines.push('الإجمالي المطلوب من العميل: رسوم الشحن فقط');
     }
   } else if (method === 'prepaid') {
-    lines.push('المبلغ المطلوب تحصيله: *مدفوع مسبقاً*');
+    lines.push(
+      codVal > 0
+        ? `الإجمالي المطلوب من العميل: ${formatCleanNumber(codVal)} ${currency}`
+        : `الإجمالي المطلوب من العميل: 0 ${currency} (مدفوع بالكامل)`
+    );
   } else {
-    lines.push(`المبلغ المطلوب تحصيله: ${formatCleanNumber(codVal)} ${currency}`);
+    lines.push(
+      params.isSingleMap
+        ? `الإجمالي المطلوب من العميل: ${formatCleanNumber(codVal)} ${currency}`
+        : `المبلغ المطلوب تحصيله: ${formatCleanNumber(codVal)} ${currency}`
+    );
   }
 
   lines.push(`رابط التتبع المباشر: ${trackUrl}`);

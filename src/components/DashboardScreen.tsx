@@ -28,7 +28,11 @@ import {
   Shipment,
   TenantBranding,
 } from '../types/logistics';
-import { formatMerchantStatusLabel } from '../utils/formatters';
+import {
+  computeSingleMapFinancials,
+  formatCleanNumber,
+  formatMerchantStatusLabel,
+} from '../utils/formatters';
 import { WaybillPrintModal } from './WaybillPrintModal';
 
 interface DashboardScreenProps {
@@ -412,29 +416,43 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     </div>
                   </div>
 
-                  <div className="text-left">
-                    <div className="font-telemetry text-lg font-bold text-on-surface">
-                      {shipment.totalAmount.toLocaleString('en-US')}{' '}
-                      <span className="text-[11px] font-normal text-on-surface-variant">
-                        {shipment.currencySymbol || activeCurrency}
-                      </span>
-                    </div>
-                    <span
-                      className={`text-[11px] font-semibold ${
-                        shipment.paymentMethod === 'cod' || shipment.totalAmount > 0
-                          ? 'text-tertiary'
-                          : 'text-secondary'
-                      }`}
-                    >
-                      {shipment.paymentMethod === 'prepaid_full'
-                        ? 'مدفوع مسبقاً بالكامل'
-                        : shipment.paymentMethod === 'prepaid_customer_shipping'
-                        ? 'مدفوع مسبقاً (الشحن فقط)'
-                        : shipment.paymentMethod === 'prepaid' && shipment.totalAmount <= 0
-                        ? 'مدفوع إلكترونياً'
-                        : 'COD الدفع عند الاستلام'}
-                    </span>
-                  </div>
+                  {(() => {
+                    const fin = isSingleMap ? computeSingleMapFinancials(shipment) : null;
+                    const displayAmount = fin ? fin.totalDue : shipment.totalAmount;
+                    return (
+                      <div className="text-left">
+                        <div className="font-telemetry text-lg font-bold text-on-surface">
+                          {fin
+                            ? formatCleanNumber(displayAmount)
+                            : shipment.totalAmount.toLocaleString('en-US')}{' '}
+                          <span className="text-[11px] font-normal text-on-surface-variant">
+                            {shipment.currencySymbol || activeCurrency}
+                          </span>
+                        </div>
+                        <span
+                          className={`text-[11px] font-semibold ${
+                            fin
+                              ? fin.totalDue > 0
+                                ? 'text-tertiary'
+                                : 'text-secondary'
+                              : shipment.paymentMethod === 'cod' || shipment.totalAmount > 0
+                              ? 'text-tertiary'
+                              : 'text-secondary'
+                          }`}
+                        >
+                          {fin
+                            ? fin.paymentLabel
+                            : shipment.paymentMethod === 'prepaid_full'
+                            ? 'مدفوع مسبقاً بالكامل'
+                            : shipment.paymentMethod === 'prepaid_customer_shipping'
+                            ? 'مدفوع مسبقاً (الشحن فقط)'
+                            : shipment.paymentMethod === 'prepaid' && shipment.totalAmount <= 0
+                            ? 'مدفوع إلكترونياً'
+                            : 'COD الدفع عند الاستلام'}
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="pt-2 flex items-center justify-between border-t border-outline-variant/10">
