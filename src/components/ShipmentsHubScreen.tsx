@@ -365,9 +365,16 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
         <>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {shipments.map((s) => {
-              const isTransit = s.statusKey === 'in_transit';
-              const isDelivered = s.statusKey === 'delivered';
-              const isReturned = s.statusKey === 'returned' || s.statusKey === 'cancelled';
+              const isTransit = isSingleMap
+                ? [5, 6, 7].includes(s.statusId)
+                : s.statusKey === 'in_transit';
+              const isDelivered = isSingleMap
+                ? [8, 10].includes(s.statusId)
+                : s.statusKey === 'delivered';
+              const isReturned = isSingleMap
+                ? [9, 11, 12, 13, 14].includes(s.statusId) || s.statusKey === 'cancelled'
+                : s.statusKey === 'returned' || s.statusKey === 'cancelled';
+              const hasAssignedCourier = Boolean(s.courierId || s.courierName);
 
               return (
                 <article
@@ -383,6 +390,8 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
                         <CheckCircle2 className="w-4 h-4 text-secondary" />
                       ) : isReturned ? (
                         <AlertTriangle className="w-4 h-4 text-error" />
+                      ) : isSingleMap && hasAssignedCourier ? (
+                        <Truck className="w-4 h-4 text-primary" />
                       ) : (
                         <Package className="w-4 h-4 text-primary" />
                       )}
@@ -402,7 +411,7 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
                           statusKey: s.statusKey,
                           statusLabel: s.statusLabel,
                           statusId: s.statusId,
-                          hasCourier: Boolean(s.courierName),
+                          hasCourier: hasAssignedCourier,
                         })}
                       </span>
                     </div>
@@ -447,7 +456,13 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
                           </span>
                         </div>
                         <span className="text-[11px] text-on-surface-variant">
-                          {s.paymentMethod === 'cod' ? 'الدفع عند الاستلام' : 'مدفوع مسبقاً'}
+                          {s.paymentMethod === 'prepaid_full'
+                            ? 'مدفوع مسبقاً بالكامل'
+                            : s.paymentMethod === 'prepaid_customer_shipping'
+                            ? 'مدفوع مسبقاً (الشحن فقط)'
+                            : s.paymentMethod === 'prepaid' && s.totalAmount <= 0
+                            ? 'مدفوع مسبقاً'
+                            : 'الدفع عند الاستلام'}
                         </span>
                       </div>
                     </div>
@@ -482,6 +497,7 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
                         contentDescription: s.contentDescription,
                         paymentMethod: s.paymentMethod,
                         codAmount: s.totalAmount,
+                        shippingFee: s.shippingFee,
                         currencySymbol: s.currencySymbol || listCurrency,
                         branding,
                         companyName: s.companyName,

@@ -365,21 +365,27 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   </span>
                   <span
                     className={`text-xs font-semibold flex items-center gap-1 ${
-                      shipment.statusKey === 'in_transit'
+                      (isSingleMap ? [5, 6, 7].includes(shipment.statusId) : shipment.statusKey === 'in_transit')
                         ? 'text-tertiary'
-                        : shipment.statusKey === 'delivered'
+                        : (isSingleMap ? [8, 10].includes(shipment.statusId) : shipment.statusKey === 'delivered')
                         ? 'text-secondary'
-                        : shipment.statusKey === 'returned' || shipment.statusKey === 'cancelled'
+                        : (isSingleMap
+                            ? [9, 11, 12, 13, 14].includes(shipment.statusId) || shipment.statusKey === 'cancelled'
+                            : shipment.statusKey === 'returned' || shipment.statusKey === 'cancelled')
                         ? 'text-error'
                         : 'text-primary'
                     }`}
                   >
-                    {shipment.statusKey === 'in_transit' ? (
+                    {(isSingleMap ? [5, 6, 7].includes(shipment.statusId) : shipment.statusKey === 'in_transit') ? (
                       <Truck className="w-3.5 h-3.5" />
-                    ) : shipment.statusKey === 'delivered' ? (
+                    ) : (isSingleMap ? [8, 10].includes(shipment.statusId) : shipment.statusKey === 'delivered') ? (
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                    ) : shipment.statusKey === 'returned' || shipment.statusKey === 'cancelled' ? (
+                    ) : (isSingleMap
+                        ? [9, 11, 12, 13, 14].includes(shipment.statusId) || shipment.statusKey === 'cancelled'
+                        : shipment.statusKey === 'returned' || shipment.statusKey === 'cancelled') ? (
                       <AlertTriangle className="w-3.5 h-3.5" />
+                    ) : isSingleMap && (shipment.courierId || shipment.courierName) ? (
+                      <Truck className="w-3.5 h-3.5" />
                     ) : (
                       <Package className="w-3.5 h-3.5" />
                     )}
@@ -388,7 +394,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                       statusKey: shipment.statusKey,
                       statusLabel: shipment.statusLabel,
                       statusId: shipment.statusId,
-                      hasCourier: Boolean(shipment.courierName),
+                      hasCourier: Boolean(shipment.courierId || shipment.courierName),
                     })}
                   </span>
                 </div>
@@ -415,10 +421,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     </div>
                     <span
                       className={`text-[11px] font-semibold ${
-                        shipment.paymentMethod === 'cod' ? 'text-tertiary' : 'text-secondary'
+                        shipment.paymentMethod === 'cod' || shipment.totalAmount > 0
+                          ? 'text-tertiary'
+                          : 'text-secondary'
                       }`}
                     >
-                      {shipment.paymentMethod === 'cod' ? 'COD الدفع عند الاستلام' : 'مدفوع إلكترونياً'}
+                      {shipment.paymentMethod === 'prepaid_full'
+                        ? 'مدفوع مسبقاً بالكامل'
+                        : shipment.paymentMethod === 'prepaid_customer_shipping'
+                        ? 'مدفوع مسبقاً (الشحن فقط)'
+                        : shipment.paymentMethod === 'prepaid' && shipment.totalAmount <= 0
+                        ? 'مدفوع إلكترونياً'
+                        : 'COD الدفع عند الاستلام'}
                     </span>
                   </div>
                 </div>

@@ -351,9 +351,31 @@ export function formatMerchantStatusLabel(params: {
 
   const lower = raw.toLowerCase();
   const key = params.statusKey || '';
+  const sid = typeof params.statusId === 'number' ? params.statusId : undefined;
+
+  if (sid === 8) {
+    return 'تم التسليم';
+  }
+  if (sid === 10) {
+    return 'تسليم جزئي';
+  }
+  if (sid !== undefined && [9, 11, 12, 13, 14].includes(sid)) {
+    return raw || 'مرتجع / مرفوض';
+  }
+  if (sid === 5 || sid === 6) {
+    return 'المندوب استلم الطلب — في طريقه للعميل';
+  }
+  if (sid === 7) {
+    return 'تم الاستلام — في طريقه للعميل';
+  }
+  if (sid !== undefined && [1, 2, 3, 4].includes(sid)) {
+    return params.hasCourier
+      ? 'المندوب في طريقه إليك'
+      : 'بانتظار مندوب (جاري البحث عن الأقرب)';
+  }
 
   if (key === 'returned' || key === 'cancelled') {
-    return raw || (key === 'returned' ? 'مرتجع' : 'ملغي');
+    return raw || (key === 'returned' ? 'مرتجع / مرفوض' : 'ملغي');
   }
 
   if (key === 'delivered' || lower.includes('تم التسليم') || lower.includes('delivered')) {
@@ -373,6 +395,7 @@ export function formatMerchantStatusLabel(params: {
 
   if (
     key === 'in_transit' ||
+    lower.includes('في عهدة المندوب') ||
     lower.includes('تم الاستلام') ||
     lower.includes('في طريقه للعميل') ||
     lower.includes('قيد التوصيل') ||
@@ -381,14 +404,12 @@ export function formatMerchantStatusLabel(params: {
     lower.includes('transit') ||
     lower.includes('picked')
   ) {
-    return 'تم الاستلام — في طريقه للعميل';
+    return 'المندوب استلم الطلب — في طريقه للعميل';
   }
 
   if (
     key === 'warehouse' ||
-    params.statusId === 1 ||
     lower.includes('مخزن') ||
-    lower.includes('بيك') ||
     lower.includes('جديد') ||
     lower.includes('بانتظار') ||
     lower.includes('جاري البحث') ||

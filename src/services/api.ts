@@ -475,6 +475,7 @@ async function apiRequest<T = Record<string, unknown>>(
   const isFailedStatus =
     !response.ok ||
     json.status === 'error' ||
+    json.status === false ||
     json.success === false ||
     json.ok === false;
 
@@ -486,9 +487,10 @@ async function apiRequest<T = Record<string, unknown>>(
           .find((v) => typeof v === 'string' && v.trim().length > 0)
       : undefined;
 
+    const bodyStatusCode = num(json.code ?? json.status_code, 0);
     const effectiveStatus =
-      response.status === 200 && num(json.code ?? json.status_code, 0) === 422
-        ? 422
+      response.status === 200 && bodyStatusCode >= 400
+        ? bodyStatusCode
         : response.status;
 
     const serverMsg =
@@ -511,6 +513,17 @@ function num(val: unknown, fallback = 0): number {
     return Number.isNaN(parsed) ? fallback : parsed;
   }
   return fallback;
+}
+
+function firstDefinedNum(...vals: unknown[]): number | undefined {
+  for (const val of vals) {
+    if (val === null || val === undefined || String(val).trim() === '') continue;
+    const parsed = num(val, Number.NaN);
+    if (!Number.isNaN(parsed) && Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return undefined;
 }
 
 function str(val: unknown, fallback = ''): string {
@@ -833,16 +846,50 @@ function mapShipment(raw: Record<string, unknown>, fallbackCurrency?: string): S
   );
   const statusKey = mapStatusKey(statusId, statusLabel);
 
-  const shipmentValue = num(raw.shipment_value ?? raw.cod_amount ?? raw.order_value ?? raw.amount);
-  const shippingFee = num(raw.shipping_fee ?? raw.delivery_fee ?? raw.shipping_cost);
-  const totalAmount = num(raw.total_amount ?? raw.total ?? raw.cod_total, shipmentValue);
-  const paymentRaw = str(raw.payment_method || raw.payment_type).toLowerCase();
+  const shippingFee = num(raw.shipping_fee ?? raw.delivery_fee ?? raw.shipping_cost, 0);
+  const rawTotalOrderAmount = firstDefinedNum(raw.total_order_amount);
+  const rawCodAmount = firstDefinedNum(raw.cod_amount);
+  const rawTotalAmount = firstDefinedNum(raw.total_amount, raw.total, raw.cod_total);
+  const rawShipmentValue = firstDefinedNum(raw.shipment_value, raw.order_value, raw.amount);
+  const collectedAmount = firstDefinedNum(raw.collected_amount);
+
+  // Never derive payable order amount from collected_amount (which is 0 until delivered).
+  const totalAmount =
+    rawTotalOrderAmount ??
+    rawCodAmount ??
+    rawTotalAmount ??
+    rawShipmentValue ??
+    0;
+
+  const shipmentValue =
+    rawShipmentValue !== undefined
+      ? rawShipmentValue
+      : rawCodAmount !== undefined
+      ? rawCodAmount
+      : totalAmount;
+
+  const paymentRaw = str(
+    raw.payment_mode || raw.payment_method || raw.payment_type
+  ).toLowerCase();
+  const isPrepaidFlag = boolVal(raw.is_prepaid);
+
   const paymentMethod: PaymentMethod =
     paymentRaw === 'prepaid_full'
       ? 'prepaid_full'
       : paymentRaw === 'prepaid_customer_shipping'
       ? 'prepaid_customer_shipping'
-      : paymentRaw.includes('prepaid') || paymentRaw === '0' || shipmentValue === 0
+      : paymentRaw.includes('prepaid') || paymentRaw === '0' || isPrepaidFlag === true
+      ? totalAmount > 0 && shipmentValue === 0 && shippingFee > 0
+        ? 'prepaid_customer_shipping'
+        : 'prepaid'
+      : totalAmount > 0
+      ? 'cod'
+      : paymentRaw === 'cod' || paymentRaw.includes('cash')
+      ? 'cod'
+      : totalAmount === 0 &&
+        (rawShipmentValue ?? 0) === 0 &&
+        (rawCodAmount ?? 0) === 0 &&
+        (rawTotalOrderAmount ?? 0) === 0
       ? 'prepaid'
       : 'cod';
 
@@ -902,9 +949,20 @@ function mapShipment(raw: Record<string, unknown>, fallbackCurrency?: string): S
     shipmentValue,
     shippingFee,
     totalAmount,
+    collectedAmount,
     currencySymbol,
     createdAt: str(raw.created_at || raw.date || raw.created_at_formatted, ''),
     etaLabel: str(raw.eta || raw.expected_delivery || '', ''),
+    courierId: (() => {
+      const cId = nonEmptyStr(
+        raw.courier_id,
+        raw.driver_id,
+        raw.delegate_id,
+        raw.assigned_courier_id,
+        (raw.courier as Record<string, unknown> | undefined)?.id
+      );
+      return cId && cId !== '0' ? cId : undefined;
+    })(),
     courierName: str(raw.courier_name || raw.driver_name || raw.delegate_name, ''),
     courierPhone: str(
       raw.courier_phone ||
@@ -2048,15 +2106,25 @@ export async function createShipment(payload: {
     const data = (res.data as Record<string, unknown>) || res;
     const shipment = (data.shipment as Record<string, unknown>) || data;
 
+    const createdId = str(shipment.id || shipment.shipment_id || data.id).trim();
+    const createdTracking = str(
+      shipment.tracking_number ||
+        shipment.tracking_no ||
+        shipment.awb ||
+        data.tracking_number ||
+        res.tracking_number
+    ).trim();
+
+    if (!createdId && !createdTracking) {
+      throw new ApiError(
+        str(res.message || res.error, 'لم يؤكد الخادم تسجيل الشحنة — يرجى المحاولة مرة أخرى'),
+        500
+      );
+    }
+
     return {
-      id: str(shipment.id || shipment.shipment_id || data.id),
-      trackingNumber: str(
-        shipment.tracking_number ||
-          shipment.tracking_no ||
-          shipment.awb ||
-          data.tracking_number ||
-          res.tracking_number
-      ),
+      id: createdId,
+      trackingNumber: createdTracking,
       message: str(res.message, 'تم إنشاء الشحنة وإصدار البوليصة بنجاح'),
     };
   } finally {
@@ -2829,6 +2897,13 @@ export async function submitQuickOrderBatch(
       data.batches_summary ?? res.batches_summary ?? data.summary ?? res.summary,
       batches
     );
+
+    if (batchIdsSet.size === 0 && trackingSet.size === 0) {
+      throw new ApiError(
+        str(res.message || data.message || res.error, 'لم يؤكد الخادم تسجيل الطلبات — يرجى المحاولة مرة أخرى'),
+        500
+      );
+    }
 
     return {
       message: str(res.message || data.message, 'تم استلام الطلبات وبدء التوزيع الذكي بنجاح'),

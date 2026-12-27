@@ -1760,6 +1760,14 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
         {/* Sticky Bottom Summary Bar + Readiness Toggle + Actions */}
         <div className="sticky bottom-16 lg:bottom-0 z-30 -mx-1 px-1 pt-1">
           <div className="bg-surface-container-high/95 backdrop-blur-md border border-outline-variant/25 rounded-2xl p-3 shadow-2xl space-y-2.5">
+            {formError && (
+              <div
+                role="alert"
+                className="rounded-xl bg-error-container/40 border border-error/30 px-3 py-2 text-xs font-bold text-error leading-relaxed"
+              >
+                {formError}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2 text-center">
               <div
                 className={`rounded-xl py-1.5 px-2 min-w-0 ${

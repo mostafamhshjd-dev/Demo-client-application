@@ -1249,7 +1249,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 
     try {
       // If single_map mode with multiple orders, attempt server batch endpoint first to get batches_summary
-      if (branding?.branchMode === 'single_map' && itemsToSend.length > 1) {
+      if (isSingleMap && itemsToSend.length > 1) {
         try {
           const quickDrafts: QuickOrderDraft[] = itemsToSend.map((it) => ({
             localId: it.localId,
@@ -1306,7 +1306,8 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
               content: it.contentDescription,
             });
           });
-          setCartItems([]);
+          const sentIds = new Set(itemsToSend.map((it) => it.localId));
+          setCartItems((prev) => prev.filter((item) => !sentIds.has(item.localId)));
           const totalCod = succeeded.reduce((s, r) => s + r.codAmount, 0);
           setBatchResultBanner({
             totalOrders: itemsToSend.length,
@@ -1318,8 +1319,16 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
           onShowToast(`تم إرسال ${succeeded.length} طلبات بنجاح`);
           window.scrollTo({ top: 0, behavior: 'smooth' });
           return;
-        } catch {
-          // Fallback to sequential createShipment below
+        } catch (err) {
+          if (
+            err instanceof ApiError &&
+            ([400, 401, 403, 422, 429].includes(err.status) || err.status >= 500)
+          ) {
+            setSubmitError(err.message);
+            onShowToast(err.message);
+            return;
+          }
+          // Fallback to sequential createShipment below only when endpoint is unavailable (e.g., 404/network)
         }
       }
 
@@ -1574,9 +1583,10 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       onShowToast(`تم إصدار الشحنة بنجاح: ${result.trackingNumber}`);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      setSubmitError(
-        err instanceof ApiError ? err.message : 'تعذر إنشاء الشحنة، يرجى المحاولة مرة أخرى'
-      );
+      const errMsg =
+        err instanceof ApiError ? err.message : 'تعذر إنشاء الشحنة، يرجى المحاولة مرة أخرى';
+      setSubmitError(errMsg);
+      onShowToast(errMsg);
     } finally {
       submitLockRef.current = false;
       setIsSubmitting(false);
@@ -2730,6 +2740,14 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         {/* Sticky Bottom Summary Bar: (تكلفة الشحن | صافي التاجر | إجمالي COD) + (+ أضف للسلة | إصدار الآن) */}
         <div className="lg:col-span-12 sticky bottom-16 lg:bottom-0 z-30 -mx-1 px-1 pt-1">
           <div className="bg-surface-container-high/95 backdrop-blur-md border border-outline-variant/25 rounded-2xl p-3 shadow-2xl space-y-2.5">
+            {submitError && (
+              <div
+                role="alert"
+                className="rounded-xl bg-error-container/40 border border-error/30 px-3 py-2 text-xs font-bold text-error leading-relaxed"
+              >
+                {submitError}
+              </div>
+            )}
             {isSingleMap ? (
               <div className="space-y-1.5">
                 <div className="grid grid-cols-3 gap-2 text-center">

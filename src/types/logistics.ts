@@ -49,9 +49,11 @@ export interface Shipment {
   shipmentValue: number;
   shippingFee: number;
   totalAmount: number;
+  collectedAmount?: number;
   currencySymbol?: string;
   createdAt: string;
   etaLabel?: string;
+  courierId?: string;
   courierName?: string;
   courierPhone?: string;
   weight?: number;

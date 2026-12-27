@@ -574,7 +574,7 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                           statusKey: shipment.statusKey,
                           statusLabel: shipment.statusLabel,
                           statusId: shipment.statusId,
-                          hasCourier: Boolean(courierName),
+                          hasCourier: Boolean(shipment.courierId || courierName),
                         })}
                       </span>
                       <span className="text-[11px] text-on-surface-variant font-telemetry">
@@ -972,10 +972,18 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                     </div>
                     <span
                       className={`text-xs font-bold ${
-                        shipment.paymentMethod === 'cod' ? 'text-tertiary' : 'text-secondary'
+                        shipment.paymentMethod === 'cod' || shipment.totalAmount > 0
+                          ? 'text-tertiary'
+                          : 'text-secondary'
                       }`}
                     >
-                      {shipment.paymentMethod === 'cod' ? 'الدفع عند الاستلام (COD)' : 'مدفوع إلكترونياً'}
+                      {shipment.paymentMethod === 'prepaid_full'
+                        ? 'مدفوع مسبقاً بالكامل'
+                        : shipment.paymentMethod === 'prepaid_customer_shipping'
+                        ? 'مدفوع مسبقاً (الشحن فقط)'
+                        : shipment.paymentMethod === 'prepaid' && shipment.totalAmount <= 0
+                        ? 'مدفوع إلكترونياً'
+                        : 'الدفع عند الاستلام (COD)'}
                     </span>
                   </div>
 
@@ -1013,6 +1021,7 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                         contentDescription: shipment.contentDescription,
                         paymentMethod: shipment.paymentMethod,
                         codAmount: shipment.totalAmount,
+                        shippingFee: shipment.shippingFee,
                         currencySymbol: activeCurrency,
                         branding: activeBranding,
                         companyName: shipment.companyName,
