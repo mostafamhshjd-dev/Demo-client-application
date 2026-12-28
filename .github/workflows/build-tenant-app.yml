@@ -581,6 +581,10 @@ jobs:
           echo "$VERIFY_OUT"
           echo "--- Signature Schemes ---"
           echo "$VERIFY_OUT" | grep -E "Verified using v[0-9]|Verifies" || true
+          if ! echo "$VERIFY_OUT" | grep -qE "Verified using v[1-4].*: true"; then
+            echo "::error::APK has no valid v1/v2/v3/v4 signature verified as true!"
+            exit 1
+          fi
 
           # Validate APK manifest & package name using aapt2 (fallback: aapt)
           AAPT_BIN=""
