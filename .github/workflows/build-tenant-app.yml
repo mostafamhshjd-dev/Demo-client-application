@@ -1,0 +1,569 @@
+name: Build Tenant Client Android App (.aab & .apk)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tenant_slug:
+        description: 'Tenant slug/code (required, e.g. 123 or express-cairo)'
+        required: true
+        type: string
+      company_name:
+        description: 'Company display name (required, fallback app name)'
+        required: true
+        type: string
+      app_name:
+        description: 'Custom Android app name (optional, defaults to company_name)'
+        required: false
+        type: string
+        default: ''
+      icon_512_url:
+        description: 'HTTPS URL to 512x512 square app icon (PNG/JPG/WebP)'
+        required: false
+        type: string
+        default: ''
+      logo_url:
+        description: 'Fallback HTTPS URL to company logo if icon_512_url is empty'
+        required: false
+        type: string
+        default: ''
+      branch_mode:
+        description: 'Tenant branch mode (e.g. single_map, single, multi)'
+        required: false
+        type: string
+        default: ''
+      api_base_url:
+        description: 'API base URL (defaults to https://shipping-system.codix.uk/api/v1)'
+        required: false
+        type: string
+        default: 'https://shipping-system.codix.uk/api/v1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-tenant-client-${{ github.event.inputs.tenant_slug }}
+  cancel-in-progress: false
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install image processing tools (Pillow / ImageMagick)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-pil imagemagick || true
+
+      - name: Install npm dependencies
+        run: npm ci --no-audit --no-fund || npm ci --legacy-peer-deps --no-audit --no-fund
+
+      - name: Configure White-Label Identity & Capacitor Config
+        id: whitelabel
+        env:
+          INPUT_TENANT_SLUG: ${{ github.event.inputs.tenant_slug }}
+          INPUT_COMPANY_NAME: ${{ github.event.inputs.company_name }}
+          INPUT_APP_NAME: ${{ github.event.inputs.app_name }}
+          INPUT_ICON_512_URL: ${{ github.event.inputs.icon_512_url }}
+          INPUT_LOGO_URL: ${{ github.event.inputs.logo_url }}
+          INPUT_BRANCH_MODE: ${{ github.event.inputs.branch_mode }}
+          INPUT_API_BASE_URL: ${{ github.event.inputs.api_base_url }}
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const rawSlug = (process.env.INPUT_TENANT_SLUG || '').trim();
+          const sanitizedSlug = rawSlug.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+          if (!sanitizedSlug) {
+            throw new Error('tenant_slug is required and must contain alphanumeric characters.');
+          }
+
+          const companyName = (process.env.INPUT_COMPANY_NAME || '').trim();
+          const customAppName = (process.env.INPUT_APP_NAME || '').trim();
+          const resolvedAppName = customAppName || companyName || sanitizedSlug;
+
+          const rawApiBase = (process.env.INPUT_API_BASE_URL || '').trim();
+          const resolvedApiBase = (rawApiBase || 'https://shipping-system.codix.uk/api/v1').replace(/\/+$/, '');
+          const resolvedBranchMode = (process.env.INPUT_BRANCH_MODE || '').trim();
+          const resolvedIconUrl = (process.env.INPUT_ICON_512_URL || process.env.INPUT_LOGO_URL || '').trim();
+
+          // Valid Android applicationId segment from tenant_slug:
+          // e.g. "123" -> "t123" -> "uk.codix.shipping.client.t123"
+          let pkgSuffix = sanitizedSlug
+            .replace(/-/g, '_')
+            .replace(/[^a-z0-9_]/g, '')
+            .replace(/_+/g, '_')
+            .replace(/^_+|_+$/g, '');
+          if (!pkgSuffix) {
+            pkgSuffix = 'tenant';
+          }
+          if (/^[0-9]/.test(pkgSuffix)) {
+            pkgSuffix = 't' + pkgSuffix;
+          }
+
+          const appId = `uk.codix.shipping.client.${pkgSuffix}`;
+
+          const configPath = path.resolve('capacitor.config.json');
+          const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+          config.appId = appId;
+          config.appName = resolvedAppName;
+          config.webDir = 'dist';
+          config.server = {
+            androidScheme: (config.server && config.server.androidScheme) || 'https',
+          };
+          config.android = {
+            ...(config.android || {}),
+            allowMixedContent: false,
+          };
+
+          fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n', 'utf8');
+
+          const writeOut = (key, value) => {
+            const safeVal = String(value).replace(/\r?\n/g, ' ');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${safeVal}\n`);
+          };
+
+          writeOut('tenant_slug', sanitizedSlug);
+          writeOut('company_name', companyName || resolvedAppName);
+          writeOut('app_name', resolvedAppName);
+          writeOut('app_id', appId);
+          writeOut('api_base_url', resolvedApiBase);
+          writeOut('branch_mode', resolvedBranchMode);
+          writeOut('icon_url', resolvedIconUrl);
+
+          console.log(`Configured tenant="${sanitizedSlug}" appName="${resolvedAppName}" appId="${appId}"`);
+          console.log(`API Base URL: ${resolvedApiBase}`);
+          if (resolvedBranchMode) console.log(`Branch Mode: ${resolvedBranchMode}`);
+          EOF
+
+      - name: Build Web Bundle (Vite)
+        env:
+          VITE_BASE_PATH: './'
+          VITE_API_BASE_URL: ${{ steps.whitelabel.outputs.api_base_url }}
+          VITE_DEFAULT_TENANT_SLUG: ${{ steps.whitelabel.outputs.tenant_slug }}
+          VITE_TENANT_SLUG: ${{ steps.whitelabel.outputs.tenant_slug }}
+          VITE_APP_NAME: ${{ steps.whitelabel.outputs.app_name }}
+          VITE_BRANCH_MODE: ${{ steps.whitelabel.outputs.branch_mode }}
+        run: npm run build
+
+      - name: Initialize & Sync Capacitor Android
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Download Icon & Generate Android Mipmap Icons
+        env:
+          ICON_512_URL: ${{ github.event.inputs.icon_512_url }}
+          LOGO_URL: ${{ github.event.inputs.logo_url }}
+        run: |
+          python3 - <<'EOF'
+          import io
+          import os
+          import sys
+          import urllib.request
+          from urllib.parse import urlparse
+          from PIL import Image, ImageOps
+
+          icon_url = (os.environ.get('ICON_512_URL') or '').strip()
+          logo_url = (os.environ.get('LOGO_URL') or '').strip()
+          candidates = [u for u in (icon_url, logo_url) if u]
+
+          fallback_paths = [
+              'public/pwa-512x512.png',
+              'public/assets/aistudio/webstack-logo_e36329d4.png',
+          ]
+
+          source_img = None
+          used_source = ''
+
+          for url in candidates:
+              parsed = urlparse(url)
+              if parsed.scheme not in ('http', 'https'):
+                  print(f'::warning::Skipping unsupported icon URL scheme: {url}')
+                  continue
+              try:
+                  req = urllib.request.Request(
+                      url,
+                      headers={
+                          'User-Agent': 'Codix-WhiteLabel-Builder/1.0',
+                          'Accept': 'image/*,*/*;q=0.8',
+                      },
+                  )
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      data = resp.read()
+                  if not data:
+                      raise ValueError('Empty response body')
+                  img = Image.open(io.BytesIO(data)).convert('RGBA')
+                  source_img = img
+                  used_source = url
+                  break
+              except Exception as exc:
+                  print(f'::warning::Failed to download/decode icon from {url}: {exc}')
+
+          if source_img is None:
+              for fp in fallback_paths:
+                  if os.path.exists(fp):
+                      source_img = Image.open(fp).convert('RGBA')
+                      used_source = fp
+                      break
+
+          if source_img is None:
+              print('::warning::No custom or fallback icon image found; keeping default Capacitor Android icons.')
+              sys.exit(0)
+
+          print(f'Generating Android launcher & Play Store icons from: {used_source}')
+
+          def make_square(img, size, pad_ratio=1.0, bg_rgba=(255, 255, 255, 255)):
+              inner = max(1, int(round(size * pad_ratio)))
+              contained = ImageOps.contain(img, (inner, inner), Image.Resampling.LANCZOS)
+              canvas = Image.new('RGBA', (size, size), bg_rgba)
+              offset = ((size - contained.width) // 2, (size - contained.height) // 2)
+              canvas.paste(contained, offset, contained)
+              return canvas
+
+          def make_round(square_img):
+              from PIL import ImageDraw
+              size = square_img.size[0]
+              mask = Image.new('L', (size, size), 0)
+              draw = ImageDraw.Draw(mask)
+              draw.ellipse((0, 0, size - 1, size - 1), fill=255)
+              out = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+              out.paste(square_img, (0, 0), mask)
+              return out
+
+          # Save 512x512 Play Store icon & Capacitor assets
+          os.makedirs('assets', exist_ok=True)
+          make_square(source_img, 512, pad_ratio=0.92, bg_rgba=(255, 255, 255, 255)).save('assets/playstore-icon-512.png', 'PNG')
+          make_square(source_img, 1024, pad_ratio=0.92, bg_rgba=(255, 255, 255, 255)).save('assets/icon-only.png', 'PNG')
+          make_square(source_img, 1024, pad_ratio=0.66, bg_rgba=(0, 0, 0, 0)).save('assets/icon-foreground.png', 'PNG')
+
+          res_dir = os.path.join('android', 'app', 'src', 'main', 'res')
+          if not os.path.isdir(res_dir):
+              print('::warning::Android res directory not found; skipping mipmap generation.')
+              sys.exit(0)
+
+          densities = {
+              'mipmap-mdpi': (48, 108),
+              'mipmap-hdpi': (72, 162),
+              'mipmap-xhdpi': (96, 216),
+              'mipmap-xxhdpi': (144, 324),
+              'mipmap-xxxhdpi': (192, 432),
+          }
+
+          for folder, (legacy_px, fg_px) in densities.items():
+              out_dir = os.path.join(res_dir, folder)
+              os.makedirs(out_dir, exist_ok=True)
+
+              launcher = make_square(source_img, legacy_px, pad_ratio=0.90, bg_rgba=(255, 255, 255, 255))
+              launcher.save(os.path.join(out_dir, 'ic_launcher.png'), 'PNG')
+
+              round_launcher = make_round(launcher)
+              round_launcher.save(os.path.join(out_dir, 'ic_launcher_round.png'), 'PNG')
+
+              fg = make_square(source_img, fg_px, pad_ratio=0.66, bg_rgba=(0, 0, 0, 0))
+              fg.save(os.path.join(out_dir, 'ic_launcher_foreground.png'), 'PNG')
+
+          # Ensure adaptive icon XML uses solid white background fallback if needed
+          values_dir = os.path.join(res_dir, 'values')
+          os.makedirs(values_dir, exist_ok=True)
+          bg_color_xml = os.path.join(values_dir, 'ic_launcher_bg_color.xml')
+          with open(bg_color_xml, 'w', encoding='utf-8') as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_bg_color">#FFFFFF</color>\n</resources>\n')
+
+          for adaptive_name in ('ic_launcher.xml', 'ic_launcher_round.xml'):
+              adaptive_path = os.path.join(res_dir, 'mipmap-anydpi-v26', adaptive_name)
+              if os.path.exists(adaptive_path):
+                  with open(adaptive_path, 'r', encoding='utf-8') as f:
+                      content = f.read()
+                  content = content.replace('@mipmap/ic_launcher_background', '@color/ic_launcher_bg_color')
+                  content = content.replace('@color/ic_launcher_background', '@color/ic_launcher_bg_color')
+                  with open(adaptive_path, 'w', encoding='utf-8') as f:
+                      f.write(content)
+
+          print('Successfully generated all Android mipmap icons (mdpi -> xxxhdpi).')
+          EOF
+
+      - name: Update Android App Name, applicationId & Permissions
+        env:
+          APP_NAME: ${{ steps.whitelabel.outputs.app_name }}
+          APP_ID: ${{ steps.whitelabel.outputs.app_id }}
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const appName = (process.env.APP_NAME || '').trim();
+          const appId = (process.env.APP_ID || '').trim();
+
+          const escapeXml = (str) =>
+            String(str)
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;')
+              .replace(/"/g, '&quot;')
+              .replace(/'/g, '&apos;');
+
+          // 1. Update strings.xml
+          const stringsPath = path.join('android', 'app', 'src', 'main', 'res', 'values', 'strings.xml');
+          if (fs.existsSync(stringsPath)) {
+            let xml = fs.readFileSync(stringsPath, 'utf8');
+            const escapedName = escapeXml(appName);
+            if (xml.includes('name="app_name"')) {
+              xml = xml.replace(/<string name="app_name">[\s\S]*?<\/string>/, `<string name="app_name">${escapedName}</string>`);
+            } else {
+              xml = xml.replace('</resources>', `    <string name="app_name">${escapedName}</string>\n</resources>`);
+            }
+            if (xml.includes('name="title_activity_main"')) {
+              xml = xml.replace(/<string name="title_activity_main">[\s\S]*?<\/string>/, `<string name="title_activity_main">${escapedName}</string>`);
+            } else {
+              xml = xml.replace('</resources>', `    <string name="title_activity_main">${escapedName}</string>\n</resources>`);
+            }
+            if (appId) {
+              const escapedId = escapeXml(appId);
+              xml = xml.replace(/<string name="package_name">[\s\S]*?<\/string>/, `<string name="package_name">${escapedId}</string>`);
+              xml = xml.replace(/<string name="custom_url_scheme">[\s\S]*?<\/string>/, `<string name="custom_url_scheme">${escapedId}</string>`);
+            }
+            fs.writeFileSync(stringsPath, xml, 'utf8');
+            console.log(`Updated strings.xml with app_name="${appName}" and package_name="${appId}".`);
+          }
+
+          // 2. Ensure applicationId & dataBinding in android/app/build.gradle(.kts)
+          const groovyGradlePath = path.join('android', 'app', 'build.gradle');
+          const ktsGradlePath = path.join('android', 'app', 'build.gradle.kts');
+          const gradlePath = fs.existsSync(groovyGradlePath) ? groovyGradlePath : (fs.existsSync(ktsGradlePath) ? ktsGradlePath : '');
+          if (gradlePath && appId) {
+            let gradle = fs.readFileSync(gradlePath, 'utf8');
+            if (gradlePath.endsWith('.kts')) {
+              gradle = gradle.replace(/applicationId\s*=\s*"[^"]*"/, `applicationId = "${appId}"`);
+            } else {
+              gradle = gradle.replace(/applicationId\s+["'][^"']*["']/, `applicationId "${appId}"`);
+            }
+            if (!gradle.includes('dataBinding')) {
+              if (gradlePath.endsWith('.kts')) {
+                gradle = gradle.replace(/android\s*\{/, 'android {\n    buildFeatures {\n        dataBinding = true\n    }');
+              } else {
+                gradle = gradle.replace(/android\s*\{/, 'android {\n    buildFeatures {\n        dataBinding true\n    }');
+              }
+            }
+            fs.writeFileSync(gradlePath, gradle, 'utf8');
+            console.log(`Updated ${gradlePath} with applicationId="${appId}".`);
+          }
+
+          // 3. Ensure required Android permissions in AndroidManifest.xml
+          const manifestPath = path.join('android', 'app', 'src', 'main', 'AndroidManifest.xml');
+          if (fs.existsSync(manifestPath)) {
+            let manifest = fs.readFileSync(manifestPath, 'utf8');
+            const permissions = [
+              'android.permission.INTERNET',
+              'android.permission.ACCESS_NETWORK_STATE',
+              'android.permission.ACCESS_FINE_LOCATION',
+              'android.permission.ACCESS_COARSE_LOCATION',
+              'android.permission.POST_NOTIFICATIONS',
+            ];
+            const missing = permissions.filter((p) => !manifest.includes(`android:name="${p}"`));
+            if (missing.length > 0) {
+              const block = missing.map((p) => `    <uses-permission android:name="${p}" />`).join('\n');
+              manifest = manifest.replace('</manifest>', `${block}\n</manifest>`);
+              fs.writeFileSync(manifestPath, manifest, 'utf8');
+              console.log(`Added missing permissions: ${missing.join(', ')}`);
+            }
+          }
+          EOF
+
+      - name: Configure Android Release Signing (from GitHub Secrets)
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_DEST: ${{ runner.temp }}/release.keystore
+        run: |
+          MISSING=()
+          [ -z "$ANDROID_KEYSTORE_BASE64" ] && MISSING+=("ANDROID_KEYSTORE_BASE64")
+          [ -z "$ANDROID_KEYSTORE_PASSWORD" ] && MISSING+=("ANDROID_KEYSTORE_PASSWORD")
+          [ -z "$ANDROID_KEY_ALIAS" ] && MISSING+=("ANDROID_KEY_ALIAS")
+          [ -z "$ANDROID_KEY_PASSWORD" ] && MISSING+=("ANDROID_KEY_PASSWORD")
+
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::warning::Release signing secrets not fully configured (missing: ${MISSING[*]}). Falling back to unsigned/fallback release artifacts."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_DEST"
+          test -s "$KEYSTORE_DEST"
+
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const groovyPath = path.join('android', 'app', 'build.gradle');
+          const ktsPath = path.join('android', 'app', 'build.gradle.kts');
+
+          if (fs.existsSync(groovyPath)) {
+            let content = fs.readFileSync(groovyPath, 'utf8');
+            if (!content.includes('signingConfigs')) {
+              const signingBlock = `
+              signingConfigs {
+                  release {
+                      def ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+                      if (ksPath) {
+                          storeFile file(ksPath)
+                          storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                          keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                          keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                      }
+                  }
+              }
+              buildTypes {`;
+              content = content.replace(/buildTypes\s*\{/, signingBlock);
+            }
+            if (!content.includes('signingConfig signingConfigs.release')) {
+              content = content.replace(
+                /(buildTypes\s*\{[\s\S]*?release\s*\{)/,
+                `$1\n            if (System.getenv("ANDROID_KEYSTORE_PATH")) {\n                signingConfig signingConfigs.release\n            }`
+              );
+            }
+            fs.writeFileSync(groovyPath, content, 'utf8');
+          } else if (fs.existsSync(ktsPath)) {
+            let content = fs.readFileSync(ktsPath, 'utf8');
+            if (!content.includes('signingConfigs')) {
+              const signingBlock = `
+              signingConfigs {
+                  create("release") {
+                      val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+                      if (!ksPath.isNullOrBlank()) {
+                          storeFile = file(ksPath)
+                          storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                          keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                          keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                      }
+                  }
+              }
+              buildTypes {`;
+              content = content.replace(/buildTypes\s*\{/, signingBlock);
+            }
+            if (!content.includes('signingConfigs.getByName("release")')) {
+              content = content.replace(
+                /(buildTypes\s*\{[\s\S]*?getByName\("release"\)\s*\{)/,
+                `$1\n            if (!System.getenv("ANDROID_KEYSTORE_PATH").isNullOrBlank()) {\n                signingConfig = signingConfigs.getByName("release")\n            }`
+              );
+            }
+            fs.writeFileSync(ktsPath, content, 'utf8');
+          }
+          EOF
+
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          echo "keystore_path=$KEYSTORE_DEST" >> "$GITHUB_OUTPUT"
+          echo "Release signing configured using GitHub Secrets."
+
+      - name: Build Android AAB (Google Play) & APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew bundleRelease assembleRelease --no-daemon
+
+      - name: Collect client-app.aab and client-app.apk
+        id: collect
+        env:
+          IS_SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          mkdir -p release-artifacts
+
+          AAB_SRC=$(find android/app/build/outputs/bundle/release -name '*.aab' | head -n 1 || true)
+          APK_SRC=$(find android/app/build/outputs/apk/release -name '*.apk' | head -n 1 || true)
+
+          if [ -n "$AAB_SRC" ]; then
+            cp "$AAB_SRC" release-artifacts/client-app.aab
+            echo "has_aab=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No .aab artifact found under android/app/build/outputs/bundle/release"
+            echo "has_aab=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ -n "$APK_SRC" ]; then
+            cp "$APK_SRC" release-artifacts/client-app.apk
+            echo "has_apk=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No .apk artifact found under android/app/build/outputs/apk/release"
+            echo "has_apk=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ "$IS_SIGNED" != "true" ]; then
+            echo "::warning::client-app.aab and client-app.apk are UNSIGNED fallback builds because Android signing secrets are not yet configured."
+          fi
+
+          ls -lh release-artifacts/ || true
+          test -f release-artifacts/client-app.aab
+          test -f release-artifacts/client-app.apk
+
+      - name: Upload client-app.aab & client-app.apk as GitHub Actions Artifacts
+        if: always() && (steps.collect.outputs.has_aab == 'true' || steps.collect.outputs.has_apk == 'true')
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-app-${{ steps.whitelabel.outputs.tenant_slug }}-android
+          path: |
+            release-artifacts/client-app.aab
+            release-artifacts/client-app.apk
+          if-no-files-found: warn
+
+      - name: Upload Build to Owner Dashboard (if BUILD_UPLOAD_TOKEN is configured)
+        env:
+          BUILD_UPLOAD_TOKEN: ${{ secrets.BUILD_UPLOAD_TOKEN }}
+          TENANT_SLUG: ${{ steps.whitelabel.outputs.tenant_slug }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$BUILD_UPLOAD_TOKEN" ]; then
+            echo "BUILD_UPLOAD_TOKEN secret is not set; skipping upload to owner dashboard."
+            exit 0
+          fi
+
+          CURL_ARGS=(
+            -fsS
+            --retry 3
+            --retry-delay 5
+            -X POST
+            "https://shipping-system.codix.uk/api/v1/owner/upload_tenant_build.php"
+            -H "X-Build-Token: ${BUILD_UPLOAD_TOKEN}"
+            -F "tenant_slug=${TENANT_SLUG}"
+            -F "app_type=client"
+            -F "run_url=${RUN_URL}"
+          )
+
+          if [ -f release-artifacts/client-app.aab ]; then
+            CURL_ARGS+=(-F "aab=@release-artifacts/client-app.aab")
+          fi
+          if [ -f release-artifacts/client-app.apk ]; then
+            CURL_ARGS+=(-F "apk=@release-artifacts/client-app.apk")
+          fi
+
+          curl "${CURL_ARGS[@]}"
+          echo "Successfully uploaded tenant build to owner dashboard."
+
+      - name: Cleanup Temporary Keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/release.keystore"
