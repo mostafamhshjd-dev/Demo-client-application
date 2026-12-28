@@ -408,7 +408,7 @@ jobs:
           [ -z "$ANDROID_KEY_PASSWORD" ] && MISSING+=("ANDROID_KEY_PASSWORD")
 
           if [ "${#MISSING[@]}" -gt 0 ]; then
-            echo "::warning::Release signing secrets not fully configured (missing: ${MISSING[*]}). Falling back to unsigned/fallback release artifacts."
+            echo "::warning::Release signing secrets not fully configured (missing: ${MISSING[*]}). Switching to debug-signed APK (assembleDebug) for immediate Android installation plus bundleRelease .aab backup."
             echo "signed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -435,6 +435,8 @@ jobs:
                           storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
                           keyAlias System.getenv("ANDROID_KEY_ALIAS")
                           keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                          v1SigningEnabled true
+                          v2SigningEnabled true
                       }
                   }
               }
@@ -460,6 +462,8 @@ jobs:
                           storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
                           keyAlias = System.getenv("ANDROID_KEY_ALIAS")
                           keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                          enableV1Signing = true
+                          enableV2Signing = true
                       }
                   }
               }
@@ -480,16 +484,23 @@ jobs:
           echo "keystore_path=$KEYSTORE_DEST" >> "$GITHUB_OUTPUT"
           echo "Release signing configured using GitHub Secrets."
 
-      - name: Build Android AAB (Google Play) & APK
+      - name: Build Android AAB & APK (Signed Release or Debug APK Fallback)
         working-directory: android
         env:
+          IS_SIGNED: ${{ steps.signing.outputs.signed }}
           ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew bundleRelease assembleRelease --no-daemon
+          if [ "$IS_SIGNED" = "true" ]; then
+            echo "Building signed Release AAB & Release APK..."
+            ./gradlew bundleRelease assembleRelease --no-daemon
+          else
+            echo "Building Debug-signed APK (installable on Android) & backup Release AAB..."
+            ./gradlew assembleDebug bundleRelease --no-daemon
+          fi
 
       - name: Collect client-app.aab and client-app.apk
         id: collect
@@ -497,10 +508,9 @@ jobs:
           IS_SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           mkdir -p release-artifacts
+          rm -f release-artifacts/client-app.aab release-artifacts/client-app.apk
 
           AAB_SRC=$(find android/app/build/outputs/bundle/release -name '*.aab' | head -n 1 || true)
-          APK_SRC=$(find android/app/build/outputs/apk/release -name '*.apk' | head -n 1 || true)
-
           if [ -n "$AAB_SRC" ]; then
             cp "$AAB_SRC" release-artifacts/client-app.aab
             echo "has_aab=true" >> "$GITHUB_OUTPUT"
@@ -509,24 +519,101 @@ jobs:
             echo "has_aab=false" >> "$GITHUB_OUTPUT"
           fi
 
-          if [ -n "$APK_SRC" ]; then
+          if [ "$IS_SIGNED" = "true" ]; then
+            APK_SRC=$(find android/app/build/outputs/apk/release -name '*.apk' ! -name '*-unsigned.apk' | head -n 1 || true)
+            if [ -z "$APK_SRC" ]; then
+              echo "::error::Release signing secrets are set, but no signed release APK was produced (refusing to use *-unsigned.apk)."
+              exit 1
+            fi
             cp "$APK_SRC" release-artifacts/client-app.apk
-            echo "has_apk=true" >> "$GITHUB_OUTPUT"
+            echo "apk_mode=release-signed" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::No .apk artifact found under android/app/build/outputs/apk/release"
-            echo "has_apk=false" >> "$GITHUB_OUTPUT"
+            APK_SRC=$(find android/app/build/outputs/apk/debug -name '*.apk' | head -n 1 || true)
+            if [ -z "$APK_SRC" ]; then
+              echo "::error::No debug-signed APK found under android/app/build/outputs/apk/debug (refusing to fall back to app-release-unsigned.apk)."
+              exit 1
+            fi
+            cp "$APK_SRC" release-artifacts/client-app.apk
+            echo "apk_mode=debug-signed" >> "$GITHUB_OUTPUT"
+            echo "::warning::client-app.apk is DEBUG-signed (valid for direct Android installation, NOT for Google Play). Configure ANDROID_KEYSTORE_* secrets for Play Store release signing."
           fi
 
-          if [ "$IS_SIGNED" != "true" ]; then
-            echo "::warning::client-app.aab and client-app.apk are UNSIGNED fallback builds because Android signing secrets are not yet configured."
+          echo "has_apk=true" >> "$GITHUB_OUTPUT"
+          ls -lh release-artifacts/
+
+      - name: Verify client-app.apk Signature & Manifest (apksigner / aapt2)
+        id: verify_apk
+        env:
+          EXPECTED_APP_ID: ${{ steps.whitelabel.outputs.app_id }}
+          APK_MODE: ${{ steps.collect.outputs.apk_mode }}
+        run: |
+          APK="release-artifacts/client-app.apk"
+          if [ ! -f "$APK" ]; then
+            echo "::error::Verification failed: $APK does not exist."
+            exit 1
           fi
 
-          ls -lh release-artifacts/ || true
-          test -f release-artifacts/client-app.aab
-          test -f release-artifacts/client-app.apk
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT/build-tools" ]; then
+            echo "::error::ANDROID_HOME/build-tools not found; cannot run apksigner verify."
+            exit 1
+          fi
+
+          BUILD_TOOLS_DIR=$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+          if [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found at $APKSIGNER."
+            exit 1
+          fi
+
+          echo "=== Verifying APK ($APK_MODE) ==="
+          APK_BYTES=$(stat -c%s "$APK")
+          APK_HUMAN=$(du -h "$APK" | cut -f1)
+          echo "File: $APK | Size: $APK_HUMAN ($APK_BYTES bytes)"
+          echo "Using build-tools: $BUILD_TOOLS_DIR"
+
+          if ! VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK" 2>&1); then
+            echo "$VERIFY_OUT"
+            echo "::error::apksigner verification FAILED! Refusing to upload invalid/unsigned APK."
+            exit 1
+          fi
+
+          echo "$VERIFY_OUT"
+          echo "--- Signature Schemes ---"
+          echo "$VERIFY_OUT" | grep -E "Verified using v[0-9]|Verifies" || true
+
+          # Validate APK manifest & package name using aapt2 (fallback: aapt)
+          AAPT_BIN=""
+          if [ -x "$BUILD_TOOLS_DIR/aapt2" ]; then
+            AAPT_BIN="$BUILD_TOOLS_DIR/aapt2"
+          elif [ -x "$BUILD_TOOLS_DIR/aapt" ]; then
+            AAPT_BIN="$BUILD_TOOLS_DIR/aapt"
+          fi
+
+          if [ -n "$AAPT_BIN" ]; then
+            echo "--- APK Manifest Badging ---"
+            if ! BADGING=$("$AAPT_BIN" dump badging "$APK" 2>&1); then
+              echo "$BADGING"
+              echo "::error::Failed to parse AndroidManifest inside $APK."
+              exit 1
+            fi
+            echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|application-label:|launchable-activity:)" || true
+            ACTUAL_PKG=$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)
+            if [ -z "$ACTUAL_PKG" ]; then
+              echo "::error::Could not determine package name from APK manifest."
+              exit 1
+            fi
+            if [ -n "$EXPECTED_APP_ID" ] && [ "$ACTUAL_PKG" != "$EXPECTED_APP_ID" ]; then
+              echo "::error::Package name mismatch! Expected '$EXPECTED_APP_ID' but APK contains '$ACTUAL_PKG'."
+              exit 1
+            fi
+            echo "Manifest package verified: $ACTUAL_PKG"
+          else
+            echo "::warning::Neither aapt2 nor aapt found in $BUILD_TOOLS_DIR; skipped manifest badging check."
+          fi
 
       - name: Upload client-app.aab & client-app.apk as GitHub Actions Artifacts
-        if: always() && (steps.collect.outputs.has_aab == 'true' || steps.collect.outputs.has_apk == 'true')
+        if: steps.verify_apk.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: client-app-${{ steps.whitelabel.outputs.tenant_slug }}-android
@@ -536,6 +623,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload Build to Owner Dashboard (if BUILD_UPLOAD_TOKEN is configured)
+        if: steps.verify_apk.outcome == 'success'
         env:
           BUILD_UPLOAD_TOKEN: ${{ secrets.BUILD_UPLOAD_TOKEN }}
           TENANT_SLUG: ${{ steps.whitelabel.outputs.tenant_slug }}
