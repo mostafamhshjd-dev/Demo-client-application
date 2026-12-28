@@ -224,6 +224,7 @@ export interface TenantBranding {
   name: string;
   appName?: string;
   logoUrl?: string;
+  iconUrl?: string;
   apkUrl?: string;
   primaryColor?: string;
   currencySymbol?: string;

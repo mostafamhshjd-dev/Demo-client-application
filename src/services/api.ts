@@ -320,6 +320,7 @@ export function patchStoredTenantModeFlags(
     name: existing?.name || '',
     appName: existing?.appName,
     logoUrl: existing?.logoUrl,
+    iconUrl: existing?.iconUrl,
     apkUrl: existing?.apkUrl,
     primaryColor: existing?.primaryColor,
     currencySymbol: existing?.currencySymbol,
@@ -339,6 +340,8 @@ export function patchStoredTenantModeFlags(
   }
 }
 
+const DEFAULT_TENANT_MANIFEST_API_BASE = 'https://shipping-system.codix.uk/api/v1';
+
 export function getTenantManifestUrl(slug?: string): string {
   const cleanSlug = (slug ?? getStoredTenantSlug()).trim();
   if (!cleanSlug) {
@@ -347,7 +350,10 @@ export function getTenantManifestUrl(slug?: string): string {
       : `${import.meta.env.BASE_URL}/`;
     return `${base}manifest.json`;
   }
-  return `${API_BASE_URL}/tenant/manifest.php?c=${encodeURIComponent(cleanSlug)}&app=client`;
+  const manifestApiBase = /^https?:\/\//i.test(API_BASE_URL)
+    ? API_BASE_URL
+    : DEFAULT_TENANT_MANIFEST_API_BASE;
+  return `${manifestApiBase}/tenant/manifest.php?c=${encodeURIComponent(cleanSlug)}&app=client`;
 }
 
 export function getPrintShipmentUrl(shipmentId: string, tenantSlug?: string): string {
@@ -1376,6 +1382,23 @@ function extractTenantBrandingFromContainers(
     'name',
   ]);
 
+  const rawIconUrl = firstInOrderedContainers(ordered, [
+    'client_icon_512_url',
+    'client_icon_512',
+    'client_icon_url',
+    'client_icon',
+    'icon_512_url',
+    'icon512Url',
+    'icon_512',
+    'app_icon_512_url',
+    'app_icon_url',
+    'apple_touch_icon_url',
+    'apple_touch_icon',
+    'icon_url',
+    'iconUrl',
+    'icon',
+  ]);
+
   const rawLogoUrl = firstInOrderedContainers(ordered, [
     'logo_url',
     'logoUrl',
@@ -1413,6 +1436,7 @@ function extractTenantBrandingFromContainers(
   ]);
 
   const modeFlags = extractTenantModeFlags(...ordered);
+  const iconUrl = sanitizeExternalAssetUrl(rawIconUrl);
   const logoUrl = sanitizeExternalAssetUrl(rawLogoUrl);
   const apkUrl = sanitizeExternalAssetUrl(rawApkUrl);
 
@@ -1422,7 +1446,7 @@ function extractTenantBrandingFromContainers(
     modeFlags.liveMapEnabled !== undefined ||
     modeFlags.dispatchEnabled !== undefined;
 
-  if (!slug || (!name && !logoUrl && !apkUrl && !hasModeFlags)) {
+  if (!slug || (!name && !logoUrl && !iconUrl && !apkUrl && !hasModeFlags)) {
     return null;
   }
 
@@ -1431,6 +1455,7 @@ function extractTenantBrandingFromContainers(
     name: name || '',
     appName,
     logoUrl,
+    iconUrl,
     apkUrl,
     primaryColor,
     currencySymbol,

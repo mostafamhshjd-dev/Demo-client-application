@@ -120,7 +120,8 @@ export default function App() {
       const rawBase = import.meta.env.BASE_URL || './';
       const baseUrl = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
       const hasTenantName = Boolean(tenantBranding?.name?.trim());
-      const hasTenantLogo = Boolean(tenantBranding?.logoUrl?.trim());
+      const preferredIconUrl = (tenantBranding?.iconUrl || tenantBranding?.logoUrl || '').trim();
+      const hasTenantIcon = Boolean(preferredIconUrl);
 
       const nextTitle = hasTenantName
         ? `${tenantBranding!.name} — بوابة التاجر`
@@ -144,24 +145,35 @@ export default function App() {
           'بوابة التاجر';
       }
 
-      const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
-      if (manifestLink) {
-        manifestLink.href = getTenantManifestUrl(cleanSlug);
+      let manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+      if (!manifestLink) {
+        manifestLink = document.createElement('link');
+        manifestLink.rel = 'manifest';
+        document.head.appendChild(manifestLink);
+      }
+      manifestLink.href = getTenantManifestUrl(cleanSlug);
+      if (cleanSlug) {
+        manifestLink.removeAttribute('crossorigin');
+      } else {
+        manifestLink.setAttribute('crossorigin', 'use-credentials');
       }
 
-      const appleTouchIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
-      if (appleTouchIcon) {
-        if (hasTenantLogo) {
-          appleTouchIcon.href = tenantBranding!.logoUrl!;
-        } else if (!cleanSlug) {
-          appleTouchIcon.href = `${baseUrl}apple-touch-icon.png`;
-        }
+      let appleTouchIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+      if (!appleTouchIcon) {
+        appleTouchIcon = document.createElement('link');
+        appleTouchIcon.rel = 'apple-touch-icon';
+        document.head.appendChild(appleTouchIcon);
+      }
+      if (hasTenantIcon) {
+        appleTouchIcon.href = preferredIconUrl;
+      } else if (!cleanSlug) {
+        appleTouchIcon.href = `${baseUrl}apple-touch-icon.png`;
       }
 
       const faviconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
       if (faviconLink) {
-        if (hasTenantLogo) {
-          faviconLink.href = tenantBranding!.logoUrl!;
+        if (hasTenantIcon) {
+          faviconLink.href = preferredIconUrl;
           faviconLink.removeAttribute('type');
         } else if (!cleanSlug) {
           faviconLink.href = `${baseUrl}icon.svg`;
