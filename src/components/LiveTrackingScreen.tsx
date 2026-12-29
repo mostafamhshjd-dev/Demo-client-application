@@ -764,8 +764,9 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                               التتبع الميداني المباشر
                             </span>
                             <span className="text-[11px] text-on-surface-variant">
-                              {[shipment.governorate, shipment.area].filter(Boolean).join(' - ') ||
-                                'متابعة خط السير'}
+                              {[shipment.governorate, shipment.area, shipment.neighborhood]
+                                .filter(Boolean)
+                                .join(' - ') || 'متابعة خط السير'}
                             </span>
                           </div>
                         </div>
@@ -1065,7 +1066,9 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                       <h3 className="text-sm font-bold text-on-surface">بيانات المستلم والوجهة</h3>
                     </div>
                     <span className="text-xs text-on-surface-variant truncate">
-                      {[shipment.governorate, shipment.area].filter(Boolean).join(' - ') || 'توصيل للعميل'}
+                      {[shipment.governorate, shipment.area, shipment.neighborhood]
+                        .filter(Boolean)
+                        .join(' - ') || 'توصيل للعميل'}
                     </span>
                   </div>
 

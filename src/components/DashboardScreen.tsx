@@ -409,7 +409,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     <div className="flex items-center gap-1 text-on-surface-variant text-xs">
                       <MapPin className="w-3.5 h-3.5 shrink-0" />
                       <span>
-                        {[shipment.governorate, shipment.area].filter(Boolean).join('، ') ||
+                        {[shipment.governorate, shipment.area, shipment.neighborhood]
+                          .filter(Boolean)
+                          .join('، ') ||
                           shipment.fullAddress ||
                           'عنوان العميل'}
                       </span>

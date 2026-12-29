@@ -228,6 +228,7 @@ export interface SingleOrderDraft {
   customerPhone: string;
   governorateId: string;
   areaId: string;
+  neighborhoodId?: string;
   streetAddress: string;
   addressDetail: string;
   intakeType: IntakeType;
@@ -277,6 +278,7 @@ export interface MultiOrderCartItem {
   customerPhone: string;
   governorateId: string;
   areaId: string;
+  neighborhoodId?: string;
   streetAddress: string;
   addressDetail: string;
   intakeType: IntakeType;

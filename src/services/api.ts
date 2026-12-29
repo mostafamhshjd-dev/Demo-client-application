@@ -20,6 +20,7 @@ import {
   MapLocation,
   MerchantProfile,
   MetaResponse,
+  NeighborhoodOption,
   PaymentMethod,
   PriceCalculation,
   QuickBatchSubmitResult,
@@ -1111,6 +1112,17 @@ function mapShipment(raw: Record<string, unknown>, fallbackCurrency?: string): S
     customerPhone: str(raw.customer_phone || raw.recipient_phone || raw.phone || raw.mobile, ''),
     governorate: str(raw.governorate_name || raw.governorate || raw.city, ''),
     area: str(raw.area_name || raw.area || raw.district || raw.region, ''),
+    neighborhoodId: (() => {
+      const nbId = nonEmptyStr(raw.neighborhood_id, raw.sub_area_id);
+      return nbId && nbId !== '0' && nbId.toLowerCase() !== 'null' ? nbId : undefined;
+    })(),
+    neighborhood: str(
+      raw.neighborhood_name ||
+        raw.neighborhood ||
+        raw.sub_area_name ||
+        (raw.neighborhood_obj as Record<string, unknown> | undefined)?.name,
+      ''
+    ) || undefined,
     fullAddress: str(raw.address || raw.full_address || raw.recipient_address, ''),
     statusId,
     statusLabel,
@@ -2162,6 +2174,64 @@ export async function fetchMeta(): Promise<MetaResponse> {
 
   const areas = Array.from(areaMap.values());
 
+  // Optional neighborhoods (enabled in backend for single_map only)
+  const neighborhoodMap = new Map<string, NeighborhoodOption>();
+  const pushNeighborhood = (obj: Record<string, unknown>, fallbackAreaId = '') => {
+    const id = str(obj.id || obj.neighborhood_id);
+    const name = str(obj.name || obj.name_ar || obj.title);
+    const nbAreaId = str(obj.area_id, fallbackAreaId);
+    if (!id || !name || !nbAreaId) return;
+    const govId = str(obj.governorate_id || obj.gov_id || obj.city_id, '');
+    const nameEn = str(obj.name_en || obj.en_name, '') || undefined;
+    const coords = parseValidCoords(
+      obj.lat ?? obj.latitude,
+      obj.lng ?? obj.lon ?? obj.longitude
+    );
+    const existing = neighborhoodMap.get(id);
+    neighborhoodMap.set(id, {
+      id,
+      governorateId: govId || existing?.governorateId || undefined,
+      areaId: nbAreaId || existing?.areaId || '',
+      name,
+      nameEn: nameEn || existing?.nameEn,
+      lat: coords.lat ?? existing?.lat,
+      lng: coords.lng ?? existing?.lng,
+    });
+  };
+
+  const ingestNeighborhoodsPayload = (payload: unknown, fallbackAreaId = '') => {
+    if (!payload) return;
+    if (Array.isArray(payload)) {
+      payload.forEach((n) => {
+        if (n && typeof n === 'object') {
+          pushNeighborhood(n as Record<string, unknown>, fallbackAreaId);
+        }
+      });
+      return;
+    }
+    if (typeof payload === 'object') {
+      const obj = payload as Record<string, unknown>;
+      Object.entries(obj).forEach(([areaKey, list]) => {
+        if (Array.isArray(list)) {
+          ingestNeighborhoodsPayload(list, /^\d+$/.test(areaKey) ? areaKey : fallbackAreaId);
+        }
+      });
+    }
+  };
+
+  ingestNeighborhoodsPayload(data.neighborhoods ?? res.neighborhoods);
+  ingestNeighborhoodsPayload(data.neighborhoods_by_area ?? res.neighborhoods_by_area);
+
+  const neighborhoods = Array.from(neighborhoodMap.values());
+  const neighborhoodsByArea: Record<string, NeighborhoodOption[]> = {};
+  neighborhoods.forEach((nb) => {
+    const key = String(nb.areaId);
+    if (!neighborhoodsByArea[key]) {
+      neighborhoodsByArea[key] = [];
+    }
+    neighborhoodsByArea[key].push(nb);
+  });
+
   const services: ServiceOption[] = rawServices.map((s) => {
     const obj = s as Record<string, unknown>;
     return {
@@ -2176,23 +2246,36 @@ export async function fetchMeta(): Promise<MetaResponse> {
   if (returnedTenantSlug || getStoredTenantSlug()) {
     patchStoredTenantModeFlags(returnedTenantSlug || getStoredTenantSlug(), modeFlags);
   }
-  return { governorates, areas, services, currencySymbol, ...modeFlags };
+  return {
+    governorates,
+    areas,
+    ...(neighborhoods.length > 0 ? { neighborhoods, neighborhoodsByArea } : {}),
+    services,
+    currencySymbol,
+    ...modeFlags,
+  };
 }
 
 export async function calculatePrice(params: {
   governorate_id: string;
   area_id?: string;
+  neighborhood_id?: string | number | null;
   weight: number;
   shipment_value: number;
   service_id?: string;
   intake_type?: IntakeType;
 }): Promise<PriceCalculation> {
+  const nbRaw = params.neighborhood_id;
+  const nbNum = nbRaw !== undefined && nbRaw !== null && String(nbRaw).trim() !== ''
+    ? parseInt(String(nbRaw).trim(), 10)
+    : NaN;
   const res = await apiRequest<Record<string, unknown>>('/client/meta.php', {
     method: 'GET',
     params: {
       action: 'calculate_price',
       governorate_id: params.governorate_id,
       area_id: params.area_id,
+      ...(nbNum > 0 ? { neighborhood_id: nbNum } : {}),
       weight: params.weight,
       service_id: params.service_id,
       shipment_value: params.shipment_value,
@@ -2215,6 +2298,7 @@ export async function calculatePrice(params: {
     data.total_order_amount ?? data.total_cod ?? data.total_amount,
     params.shipment_value + totalShipping
   );
+  const returnedNbId = nonEmptyStr(data.neighborhood_id, res.neighborhood_id);
 
   return {
     shippingFee: totalShipping,
@@ -2225,6 +2309,10 @@ export async function calculatePrice(params: {
     found,
     error,
     currencySymbol,
+    neighborhoodId:
+      returnedNbId && returnedNbId !== '0' && returnedNbId.toLowerCase() !== 'null'
+        ? returnedNbId
+        : undefined,
   };
 }
 
@@ -2304,6 +2392,7 @@ export async function createShipment(payload: {
   phone?: string;
   governorate_id: string;
   area_id?: string;
+  neighborhood_id?: string | number | null;
   address: string;
   receiver_address?: string;
   intake_type: IntakeType;
@@ -2357,6 +2446,15 @@ export async function createShipment(payload: {
   delete body.sender_name;
   delete body.sender_phone;
   delete body.sender_address;
+
+  // Preserve explicit neighborhood_id (positive int or null) when provided by single_map
+  if (payload.neighborhood_id !== undefined) {
+    const nbNum =
+      payload.neighborhood_id !== null && String(payload.neighborhood_id).trim() !== ''
+        ? parseInt(String(payload.neighborhood_id).trim(), 10)
+        : NaN;
+    body.neighborhood_id = !Number.isNaN(nbNum) && nbNum > 0 ? nbNum : null;
+  }
 
   if (trimmedContent) {
     body.content_description = trimmedContent;
@@ -3123,6 +3221,11 @@ export async function submitQuickOrderBatch(
       quick_order: 1,
       auto_geocode: 1,
     };
+
+    if (order.neighborhoodId !== undefined) {
+      const nbNum = parseInt(String(order.neighborhoodId || '').trim(), 10);
+      item.neighborhood_id = !Number.isNaN(nbNum) && nbNum > 0 ? nbNum : null;
+    }
 
     if (finalContent) {
       item.content_description = finalContent;

@@ -42,6 +42,8 @@ export interface Shipment {
   customerPhone: string;
   governorate: string;
   area: string;
+  neighborhoodId?: string;
+  neighborhood?: string;
   fullAddress: string;
   statusId: number;
   statusLabel: string;
@@ -120,6 +122,16 @@ export interface AreaOption {
   lng?: number;
 }
 
+export interface NeighborhoodOption {
+  id: string;
+  governorateId?: string;
+  areaId: string;
+  name: string;
+  nameEn?: string;
+  lat?: number;
+  lng?: number;
+}
+
 export interface ServiceOption {
   id: string;
   name: string;
@@ -130,6 +142,8 @@ export interface ServiceOption {
 export interface MetaResponse {
   governorates: GovernorateOption[];
   areas: AreaOption[];
+  neighborhoods?: NeighborhoodOption[];
+  neighborhoodsByArea?: Record<string, NeighborhoodOption[]>;
   services: ServiceOption[];
   currencySymbol?: string;
   branchMode?: BranchMode;
@@ -147,6 +161,7 @@ export interface PriceCalculation {
   found: boolean;
   error?: string;
   currencySymbol?: string;
+  neighborhoodId?: string;
 }
 
 export interface GeocodeSearchResult {
@@ -338,6 +353,7 @@ export interface QuickOrderDraft {
   customerName: string;
   governorateId: string;
   areaId: string;
+  neighborhoodId?: string;
   address: string;
   mapsUrl?: string;
   lat?: number;

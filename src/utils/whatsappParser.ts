@@ -1,4 +1,4 @@
-import { AreaOption, GovernorateOption } from '../types/logistics';
+import { AreaOption, GovernorateOption, NeighborhoodOption } from '../types/logistics';
 import { parseCoordinatesFromInput } from './esriGeocoder';
 
 export interface ParsedWhatsAppOrder {
@@ -8,6 +8,8 @@ export interface ParsedWhatsAppOrder {
   address?: string;
   governorateId?: string;
   areaId?: string;
+  neighborhoodId?: string;
+  neighborhoodMatchedFromText?: boolean;
   regionMatchedFromText?: boolean;
   contentDescription?: string;
   quantity?: number;
@@ -449,6 +451,141 @@ export function matchPackageRegion(
   };
 }
 
+function stripNeighborhoodPrefixes(phrase: string): string {
+  return phrase
+    .replace(/^(?:الحي|حي|المجاوره|المجاورة|مجاوره|مجاورة|المنطقه|المنطقة|منطقه|منطقة)\s+/i, '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(stripLeadingAlFromWord)
+    .join(' ')
+    .trim();
+}
+
+const GENERIC_ORDINAL_WORDS = new Set([
+  'اول',
+  'ثاني',
+  'تاني',
+  'ثالث',
+  'تالت',
+  'رابع',
+  'خامس',
+  'سادس',
+  'سابع',
+  'ثامن',
+  'تامن',
+  'تاسع',
+  'عاشر',
+  'حادي',
+  'شرقي',
+  'غربي',
+  'بحري',
+  'قبلي',
+  'جديد',
+  'قديم',
+  'شمالي',
+  'جنوبي',
+]);
+
+function normalizeNoAl(input: string): string {
+  return normalizeArabicText(input)
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(stripLeadingAlFromWord)
+    .join(' ')
+    .trim();
+}
+
+/**
+ * Matches a neighborhood strictly inside the already-matched `areaId` using
+ * Arabic normalization (hamzas, ta marbuta, ya, digits, spaces, and `ال` / `حي` / `مجاورة`)
+ * plus optional English `nameEn` matching. Never blocks submission if unmatched.
+ */
+export function matchAreaNeighborhood(
+  rawText: string,
+  areaId: string | undefined,
+  neighborhoods: NeighborhoodOption[] = [],
+  neighborhoodsByArea: Record<string, NeighborhoodOption[]> = {},
+  matchedAreaName?: string
+): NeighborhoodOption | undefined {
+  if (!isPositiveId(areaId) || !rawText || !rawText.trim()) return undefined;
+  const areaKey = String(areaId).trim();
+  const fromMap = neighborhoodsByArea[areaKey];
+  const candidates = (
+    Array.isArray(fromMap) && fromMap.length > 0
+      ? fromMap
+      : neighborhoods.filter((n) => String(n.areaId).trim() === areaKey)
+  ).filter((n) => isPositiveId(n.id) && (n.name || n.nameEn));
+
+  if (candidates.length === 0) return undefined;
+
+  const normText = normalizeArabicText(rawText);
+  const normTextNoAl = normalizeNoAl(rawText);
+  const areaNoAlTokens = new Set(
+    matchedAreaName ? normalizeNoAl(matchedAreaName).split(/\s+/).filter(Boolean) : []
+  );
+
+  const testBounded = (hay: string, needle: string): boolean => {
+    if (!hay || !needle || needle.length < 2) return false;
+    const re = new RegExp(`(?:^|\\s)${escapeRegExp(needle)}(?:$|\\s)`);
+    return re.test(hay);
+  };
+
+  // Match longest candidate name first to prefer specific neighborhood names
+  const sorted = [...candidates].sort((a, b) => {
+    const lenA = Math.max(
+      normalizeArabicText(a.name || '').length,
+      normalizeArabicText(a.nameEn || '').length
+    );
+    const lenB = Math.max(
+      normalizeArabicText(b.name || '').length,
+      normalizeArabicText(b.nameEn || '').length
+    );
+    return lenB - lenA;
+  });
+
+  // Pass 1: Strict normalized match keeping structural prefixes (حي / مجاورة) intact
+  // Handles hamzas, ة/ه, ى/ي, Arabic/English digits, and leading ال (e.g. "مجاوره ١٤" -> "المجاورة 14")
+  for (const nb of sorted) {
+    if (nb.name) {
+      const normTerm = normalizeArabicText(nb.name);
+      const normTermNoAl = normalizeNoAl(nb.name);
+      if (
+        (normTerm.length >= 2 && testBounded(normText, normTerm)) ||
+        (normTermNoAl.length >= 2 && testBounded(normTextNoAl, normTermNoAl))
+      ) {
+        return nb;
+      }
+    }
+    if (nb.nameEn) {
+      const normEn = normalizeArabicText(nb.nameEn);
+      if (normEn.length >= 2 && testBounded(normText, normEn)) {
+        return nb;
+      }
+    }
+  }
+
+  // Pass 2: Fallback stripping prefix (حي / مجاورة) ONLY for distinctive non-numeric,
+  // non-ordinal words that do NOT collide with the matched area's own name
+  // (prevents "الحي العاشر" from matching "العاشر من رمضان" or "مجاورة 14" from matching "عمارة 14")
+  for (const nb of sorted) {
+    if (!nb.name) continue;
+    const normTerm = normalizeArabicText(nb.name);
+    const bareTerm = stripNeighborhoodPrefixes(normTerm);
+    if (
+      bareTerm.length >= 4 &&
+      bareTerm !== normalizeNoAl(nb.name) &&
+      !/\d/.test(bareTerm) &&
+      !GENERIC_ORDINAL_WORDS.has(bareTerm) &&
+      !areaNoAlTokens.has(bareTerm) &&
+      testBounded(normTextNoAl, bareTerm)
+    ) {
+      return nb;
+    }
+  }
+
+  return undefined;
+}
+
 function isLikelyShortNameLine(line: string): boolean {
   const trimmed = line.replace(/^[•*\-–—✅📍📞📱💰📦📝🔹🔸👉🟢🔵🟡⭐]+\s*/u, '').trim();
   if (!trimmed) return false;
@@ -555,7 +692,9 @@ function segmentBlockByPhoneAnchor(block: string): string[] {
 export function parseWhatsAppOrderText(
   rawText: string,
   governorates: GovernorateOption[] = [],
-  areas: AreaOption[] = []
+  areas: AreaOption[] = [],
+  neighborhoods: NeighborhoodOption[] = [],
+  neighborhoodsByArea: Record<string, NeighborhoodOption[]> = {}
 ): ParsedWhatsAppOrder {
   const result: ParsedWhatsAppOrder = { extractedFields: [] };
   if (!rawText || !rawText.trim()) return result;
@@ -854,12 +993,32 @@ export function parseWhatsAppOrderText(
     if (matched.governorateId) result.governorateId = matched.governorateId;
     if (matched.areaId) result.areaId = matched.areaId;
     result.regionMatchedFromText = matched.matchedFromText;
+
+    // 10b. Optional neighborhood match strictly inside the matched area (never blocks submission)
+    if (
+      isPositiveId(result.areaId) &&
+      (neighborhoods.length > 0 || Object.keys(neighborhoodsByArea).length > 0)
+    ) {
+      const matchedAreaName = areas.find((a) => a.id === result.areaId)?.name;
+      const matchedNb = matchAreaNeighborhood(
+        regionSearchSource,
+        result.areaId,
+        neighborhoods,
+        neighborhoodsByArea,
+        matchedAreaName
+      );
+      if (matchedNb) {
+        result.neighborhoodId = matchedNb.id;
+        result.neighborhoodMatchedFromText = true;
+      }
+    }
   }
 
   // 11. Summary of extracted fields
   if (result.name) result.extractedFields.push('الاسم');
   if (result.phone) result.extractedFields.push('الموبايل');
   if (result.regionMatchedFromText) result.extractedFields.push('المنطقة');
+  if (result.neighborhoodMatchedFromText) result.extractedFields.push('الحي / المجاورة');
   if (result.address) result.extractedFields.push('العنوان');
   if (result.contentDescription) result.extractedFields.push('محتوى الطلب');
   if (result.quantity && result.quantity > 1) result.extractedFields.push(`العدد (${result.quantity})`);
@@ -887,7 +1046,9 @@ export interface BulkParsedOrder extends ParsedWhatsAppOrder {
 export function parseBulkWhatsAppOrders(
   rawText: string,
   governorates: GovernorateOption[] = [],
-  areas: AreaOption[] = []
+  areas: AreaOption[] = [],
+  neighborhoods: NeighborhoodOption[] = [],
+  neighborhoodsByArea: Record<string, NeighborhoodOption[]> = {}
 ): BulkParsedOrder[] {
   const normalized = normalizeDigits(rawText || '').replace(/\r/g, '\n').trim();
   if (!normalized) return [];
@@ -946,7 +1107,13 @@ export function parseBulkWhatsAppOrders(
       const cleanedBlock = block
         .replace(/^\s*(?:\d+[).\-:]|(?:اوردر|أوردر|طلب)\s*\d+\s*[:\-]?)\s*/i, '')
         .trim();
-      const parsed = parseWhatsAppOrderText(cleanedBlock, governorates, areas);
+      const parsed = parseWhatsAppOrderText(
+        cleanedBlock,
+        governorates,
+        areas,
+        neighborhoods,
+        neighborhoodsByArea
+      );
       const cleanPhone = (parsed.phone || '').replace(/\D/g, '');
       const hasValidGov = isPositiveId(parsed.governorateId);
       const govAreas = hasValidGov

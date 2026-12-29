@@ -47,6 +47,7 @@ import {
   BatchSummaryInfo,
   DispatchBatchItem,
   GovernorateOption,
+  NeighborhoodOption,
   PaymentMethod,
   PriceCalculation,
   QuickOrderDraft,
@@ -234,6 +235,8 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
 }) => {
   const [governorates, setGovernorates] = useState<GovernorateOption[]>([]);
   const [areas, setAreas] = useState<AreaOption[]>([]);
+  const [neighborhoods, setNeighborhoods] = useState<NeighborhoodOption[]>([]);
+  const [neighborhoodsByArea, setNeighborhoodsByArea] = useState<Record<string, NeighborhoodOption[]>>({});
   const [metaCurrency, setMetaCurrency] = useState<string | undefined>(undefined);
   const [metaLoading, setMetaLoading] = useState(true);
   const [metaError, setMetaError] = useState<string | null>(null);
@@ -243,6 +246,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   const [customerName, setCustomerName] = useState('');
   const [governorateId, setGovernorateId] = useState('');
   const [areaId, setAreaId] = useState('');
+  const [neighborhoodId, setNeighborhoodId] = useState('');
   const [address, setAddress] = useState('');
   const [addressDetail, setAddressDetail] = useState('');
   const [mapsUrl, setMapsUrl] = useState('');
@@ -304,6 +308,8 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       const meta = await fetchMeta();
       setGovernorates(meta.governorates);
       setAreas(meta.areas);
+      setNeighborhoods(meta.neighborhoods || []);
+      setNeighborhoodsByArea(meta.neighborhoodsByArea || {});
       if (meta.currencySymbol) setMetaCurrency(meta.currencySymbol);
       if (meta.governorates.length === 1) {
         const soleGovId = meta.governorates[0].id;
@@ -358,6 +364,32 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     }
   }, [areas, governorateId, areaId]);
 
+  const hasNeighborhoodFeature =
+    neighborhoods.length > 0 || Object.keys(neighborhoodsByArea).length > 0;
+
+  const areaNeighborhoods = useMemo(() => {
+    if (!hasNeighborhoodFeature || !isPositiveId(areaId)) return [];
+    const key = String(areaId).trim();
+    const mapped = neighborhoodsByArea[key];
+    if (Array.isArray(mapped) && mapped.length > 0) {
+      return mapped.filter((n) => isPositiveId(n.id));
+    }
+    return neighborhoods.filter(
+      (n) => isPositiveId(n.id) && String(n.areaId).trim() === key
+    );
+  }, [hasNeighborhoodFeature, areaId, neighborhoodsByArea, neighborhoods]);
+
+  useEffect(() => {
+    if (!neighborhoodId) return;
+    if (!isPositiveId(areaId) || areaNeighborhoods.length === 0) {
+      setNeighborhoodId('');
+      return;
+    }
+    if (!areaNeighborhoods.some((n) => n.id === neighborhoodId)) {
+      setNeighborhoodId('');
+    }
+  }, [areaId, areaNeighborhoods, neighborhoodId]);
+
   useEffect(() => {
     if (!governorateId) return;
     const numericVal =
@@ -371,6 +403,11 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
         const res = await calculatePrice({
           governorate_id: governorateId,
           area_id: areaId || undefined,
+          neighborhood_id: hasNeighborhoodFeature
+            ? isPositiveId(neighborhoodId)
+              ? neighborhoodId
+              : null
+            : undefined,
           weight: 1,
           shipment_value: numericVal,
           intake_type: 'pickup',
@@ -384,7 +421,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     }, 250);
 
     return () => window.clearTimeout(timer);
-  }, [governorateId, areaId, codAmountInput, paymentMethod]);
+  }, [governorateId, areaId, neighborhoodId, hasNeighborhoodFeature, codAmountInput, paymentMethod]);
 
   const filteredAreas = useMemo(() => {
     if (!governorateId) return areas;
@@ -398,6 +435,14 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     [governorates]
   );
   const areaNameMap = useMemo(() => new Map(areas.map((a) => [a.id, a.name])), [areas]);
+  const neighborhoodNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    neighborhoods.forEach((n) => map.set(n.id, n.name));
+    Object.values(neighborhoodsByArea).forEach((list) => {
+      list.forEach((n) => map.set(n.id, n.name));
+    });
+    return map;
+  }, [neighborhoods, neighborhoodsByArea]);
 
   const applyRecipientCandidate = useCallback(
     (rec: RecipientLookupResult, showBadge = true) => {
@@ -446,6 +491,9 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
           setGovernorateId(parentGov);
         }
         setAreaId(resolvedAreaId);
+        if (resolvedAreaId !== areaId) {
+          setNeighborhoodId('');
+        }
       }
 
       setPickerOpen(false);
@@ -455,7 +503,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
         onShowToast('عميل متكرر — تم تحميل بياناته');
       }
     },
-    [governorates, areas, onShowToast]
+    [governorates, areas, areaId, onShowToast]
   );
 
   const localToCandidate = (rec: ReturnType<typeof searchLocalRecipients>[number]): RecipientLookupResult => ({
@@ -598,7 +646,13 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       return;
     }
 
-    const parsed = parseWhatsAppOrderText(clean, governorates, areas);
+    const parsed = parseWhatsAppOrderText(
+      clean,
+      governorates,
+      areas,
+      neighborhoods,
+      neighborhoodsByArea
+    );
     if (parsed.extractedFields.length === 0) {
       setPasteSummary('لم يتم التعرف على حقول واضحة — يمكنك تعديل البيانات يدوياً');
       return;
@@ -622,6 +676,11 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       }
     } else if (isPositiveId(parsed.areaId)) {
       setAreaId(parsed.areaId!);
+    }
+    if (isPositiveId(parsed.neighborhoodId)) {
+      setNeighborhoodId(parsed.neighborhoodId!);
+    } else {
+      setNeighborhoodId('');
     }
     if (parsed.address) setAddress(parsed.address);
     if (parsed.contentDescription) setContentDescription(parsed.contentDescription);
@@ -699,6 +758,9 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       setGovernorateId(firstGov);
       const firstArea = areas.find((a) => a.governorateId === firstGov);
       setAreaId(firstArea ? firstArea.id : '');
+      setNeighborhoodId('');
+    } else if (!keepRegion) {
+      setNeighborhoodId('');
     }
     window.setTimeout(() => phoneInputRef.current?.focus(), 60);
   };
@@ -745,6 +807,11 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       customerName: cleanName,
       governorateId,
       areaId: isPositiveId(areaId) ? areaId : '',
+      neighborhoodId: hasNeighborhoodFeature
+        ? isPositiveId(neighborhoodId)
+          ? neighborhoodId
+          : ''
+        : undefined,
       address: cleanAddress,
       mapsUrl: mapsUrl.trim() || undefined,
       lat: parsedCoords?.lat,
@@ -797,6 +864,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     setCustomerName(order.customerName);
     setGovernorateId(order.governorateId);
     setAreaId(order.areaId);
+    setNeighborhoodId(order.neighborhoodId || '');
     setAddress(order.address);
     setMapsUrl(order.mapsUrl || '');
     setShowMapsInput(Boolean(order.mapsUrl));
@@ -1185,6 +1253,11 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       customerName: (it.customerName || '').trim() || 'عميل',
       governorateId: it.governorateId || governorateId || governorates[0]?.id || '',
       areaId: it.areaId,
+      neighborhoodId: hasNeighborhoodFeature
+        ? isPositiveId(it.neighborhoodId)
+          ? it.neighborhoodId
+          : ''
+        : undefined,
       address: it.address,
       mapsUrl: it.mapsUrl,
       lat: it.lat,
@@ -1758,6 +1831,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
                   setGovernorateId(nextGov);
                   const firstArea = areas.find((a) => a.governorateId === nextGov);
                   setAreaId(firstArea ? firstArea.id : '');
+                  setNeighborhoodId('');
                 }}
                 className="w-full h-11 appearance-none bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 pl-9 outline-none focus:ring-2 focus:ring-secondary/40 text-right cursor-pointer disabled:opacity-60"
               >
@@ -1783,7 +1857,10 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
               <select
                 disabled={metaLoading || filteredAreas.length === 0}
                 value={areaId}
-                onChange={(e) => setAreaId(e.target.value)}
+                onChange={(e) => {
+                  setAreaId(e.target.value);
+                  setNeighborhoodId('');
+                }}
                 className="w-full h-11 appearance-none bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 pl-9 outline-none focus:ring-2 focus:ring-secondary/40 text-right cursor-pointer disabled:opacity-60"
               >
                 {filteredAreas.length === 0 ? (
@@ -1800,6 +1877,31 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Optional Neighborhood / Sub-area (shown only when meta.php provides neighborhoods for selected area) */}
+        {areaNeighborhoods.length > 0 && (
+          <div className="flex flex-col gap-1.5 min-w-0">
+            <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1">
+              <span>الحي / المجاورة</span>
+              <span className="text-[10px] font-normal text-outline">(اختياري)</span>
+            </label>
+            <div className="relative">
+              <select
+                value={neighborhoodId}
+                onChange={(e) => setNeighborhoodId(e.target.value)}
+                className="w-full h-11 appearance-none bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 pl-9 outline-none focus:ring-2 focus:ring-secondary/40 text-right cursor-pointer"
+              >
+                <option value="">المنطقة كلها / غير محدد</option>
+                {areaNeighborhoods.map((nb) => (
+                  <option key={nb.id} value={nb.id}>
+                    {nb.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="w-4 h-4 absolute left-3 top-3.5 text-on-surface-variant pointer-events-none" />
+            </div>
+          </div>
+        )}
 
         {/* 4. Address + Voice Dictation + Optional Google Maps URL */}
         <div className="flex flex-col gap-1.5">
@@ -2123,7 +2225,12 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
                       </span>
                     </div>
                     <p className="text-[11px] text-on-surface-variant truncate">
-                      {[govNameMap.get(order.governorateId), areaNameMap.get(order.areaId), order.address]
+                      {[
+                        govNameMap.get(order.governorateId),
+                        areaNameMap.get(order.areaId),
+                        order.neighborhoodId ? neighborhoodNameMap.get(order.neighborhoodId) : undefined,
+                        order.address,
+                      ]
                         .filter(Boolean)
                         .join(' · ')}
                     </p>
@@ -2348,6 +2455,8 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
         <BulkSmartPasteModal
           governorates={governorates}
           areas={areas}
+          neighborhoods={neighborhoods}
+          neighborhoodsByArea={neighborhoodsByArea}
           defaultGovernorateId={governorateId}
           defaultAreaId={areaId}
           currencySymbol={activeCurrency}

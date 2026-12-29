@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
-import { AreaOption, GovernorateOption } from '../types/logistics';
+import { AreaOption, GovernorateOption, NeighborhoodOption } from '../types/logistics';
 import { formatCleanNumber } from '../utils/formatters';
 import { loadSmartDefaults, saveSmartDefaults } from '../utils/orderStorage';
 import {
@@ -30,6 +30,7 @@ export interface BulkOrderFinalItem {
   customerPhone: string;
   governorateId: string;
   areaId: string;
+  neighborhoodId?: string;
   address: string;
   contentDescription: string;
   quantity: number;
@@ -44,6 +45,8 @@ export interface BulkOrderFinalItem {
 interface BulkSmartPasteModalProps {
   governorates: GovernorateOption[];
   areas: AreaOption[];
+  neighborhoods?: NeighborhoodOption[];
+  neighborhoodsByArea?: Record<string, NeighborhoodOption[]>;
   defaultGovernorateId?: string;
   defaultAreaId?: string;
   currencySymbol: string;
@@ -59,6 +62,7 @@ interface EditableBulkRow {
   customerPhone: string;
   governorateId: string;
   areaId: string;
+  neighborhoodId?: string;
   regionMatchedFromText: boolean;
   address: string;
   contentDescription: string;
@@ -109,6 +113,10 @@ function toEditableRow(
     customerPhone: parsed.phone || '',
     governorateId: resolvedGovId,
     areaId: resolvedAreaId,
+    neighborhoodId:
+      isPositiveId(parsed.neighborhoodId) && resolvedAreaId === parsed.areaId
+        ? parsed.neighborhoodId
+        : '',
     regionMatchedFromText: Boolean(parsed.regionMatchedFromText),
     address: parsed.address || '',
     contentDescription: parsed.contentDescription || '',
@@ -167,6 +175,12 @@ function mergeTwoRows(prev: EditableBulkRow, curr: EditableBulkRow): EditableBul
 
   const mergedGovId = isPositiveId(prev.governorateId) ? prev.governorateId : curr.governorateId;
   const mergedAreaId = isPositiveId(prev.areaId) ? prev.areaId : curr.areaId;
+  const mergedNeighborhoodId =
+    mergedAreaId === prev.areaId && isPositiveId(prev.neighborhoodId)
+      ? prev.neighborhoodId
+      : mergedAreaId === curr.areaId && isPositiveId(curr.neighborhoodId)
+      ? curr.neighborhoodId
+      : '';
 
   return {
     ...prev,
@@ -174,6 +188,7 @@ function mergeTwoRows(prev: EditableBulkRow, curr: EditableBulkRow): EditableBul
     customerPhone: mergedPhone,
     governorateId: mergedGovId,
     areaId: mergedAreaId,
+    neighborhoodId: mergedNeighborhoodId,
     regionMatchedFromText: prev.regionMatchedFromText || curr.regionMatchedFromText,
     address: joinUnique(prev.address, curr.address),
     contentDescription: joinUnique(prev.contentDescription, curr.contentDescription, ' + '),
@@ -193,6 +208,8 @@ function mergeTwoRows(prev: EditableBulkRow, curr: EditableBulkRow): EditableBul
 export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
   governorates,
   areas,
+  neighborhoods = [],
+  neighborhoodsByArea = {},
   defaultGovernorateId = '',
   defaultAreaId = '',
   currencySymbol,
@@ -277,8 +294,26 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
     return validAreas.filter((a) => !a.governorateId || a.governorateId === bulkGovId);
   }, [validAreas, bulkGovId]);
 
+  const getNeighborhoodsForArea = (targetAreaId: string): NeighborhoodOption[] => {
+    if (!isSingleMap || !isPositiveId(targetAreaId)) return [];
+    const key = String(targetAreaId).trim();
+    const mapped = neighborhoodsByArea[key];
+    if (Array.isArray(mapped) && mapped.length > 0) {
+      return mapped.filter((n) => isPositiveId(n.id));
+    }
+    return neighborhoods.filter(
+      (n) => isPositiveId(n.id) && String(n.areaId).trim() === key
+    );
+  };
+
   const runAnalysis = (textToParse: string) => {
-    const parsed = parseBulkWhatsAppOrders(textToParse, validGovernorates, validAreas);
+    const parsed = parseBulkWhatsAppOrders(
+      textToParse,
+      validGovernorates,
+      validAreas,
+      isSingleMap ? neighborhoods : [],
+      isSingleMap ? neighborhoodsByArea : {}
+    );
     if (parsed.length === 0) {
       setParseError('لم يتم العثور على طلبات واضحة للتحليل');
       return;
@@ -348,12 +383,20 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
       areaId: isPositiveId(bulkAreaId) ? bulkAreaId : undefined,
     });
     setRows((prev) =>
-      prev.map((row) => ({
-        ...row,
-        governorateId: bulkGovId,
-        areaId: isPositiveId(bulkAreaId) ? bulkAreaId : row.governorateId === bulkGovId ? row.areaId : '',
-        regionMatchedFromText: true,
-      }))
+      prev.map((row) => {
+        const nextAreaId = isPositiveId(bulkAreaId)
+          ? bulkAreaId
+          : row.governorateId === bulkGovId
+          ? row.areaId
+          : '';
+        return {
+          ...row,
+          governorateId: bulkGovId,
+          areaId: nextAreaId,
+          neighborhoodId: nextAreaId === row.areaId ? row.neighborhoodId : '',
+          regionMatchedFromText: true,
+        };
+      })
     );
     setParseError(null);
     const govName = validGovernorates.find((g) => g.id === bulkGovId)?.name || '';
@@ -387,10 +430,13 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
         const canApplyArea =
           isPositiveId(bulkAreaId) &&
           validAreas.some((a) => a.id === bulkAreaId && (!a.governorateId || a.governorateId === nextGov));
+        const nextAreaId =
+          needsArea || needsGov ? (canApplyArea ? bulkAreaId : row.areaId) : row.areaId;
         return {
           ...row,
           governorateId: nextGov,
-          areaId: needsArea || needsGov ? (canApplyArea ? bulkAreaId : row.areaId) : row.areaId,
+          areaId: nextAreaId,
+          neighborhoodId: nextAreaId === row.areaId ? row.neighborhoodId : '',
           regionMatchedFromText: true,
         };
       })
@@ -482,6 +528,7 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
     customerPhone: flag.cleanPhone,
     governorateId: row.governorateId,
     areaId: isPositiveId(row.areaId) ? row.areaId : '',
+    neighborhoodId: isPositiveId(row.neighborhoodId) ? row.neighborhoodId : undefined,
     address: row.address.trim(),
     contentDescription: row.contentDescription.trim(),
     quantity: flag.qty,
@@ -895,6 +942,7 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                             updateRow(row.localId, {
                               governorateId: nextGov,
                               areaId: '',
+                              neighborhoodId: '',
                               regionMatchedFromText: isPositiveId(nextGov),
                             });
                           }}
@@ -917,6 +965,7 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                             updateRow(row.localId, {
                               areaId: nextArea,
                               governorateId: parent || row.governorateId,
+                              neighborhoodId: '',
                               regionMatchedFromText: isPositiveId(nextArea) || isPositiveId(row.governorateId),
                             });
                           }}
@@ -932,6 +981,29 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                           ))}
                         </select>
                       </div>
+
+                      {/* Optional Neighborhood selector (single_map only when area has neighborhoods) */}
+                      {(() => {
+                        const rowNeighborhoods = getNeighborhoodsForArea(row.areaId);
+                        if (rowNeighborhoods.length === 0) return null;
+                        return (
+                          <select
+                            value={row.neighborhoodId || ''}
+                            onChange={(e) =>
+                              updateRow(row.localId, { neighborhoodId: e.target.value })
+                            }
+                            aria-label="الحي / المجاورة"
+                            className="w-full h-9 bg-surface-container-lowest rounded-lg px-2 text-xs text-on-surface outline-none focus:ring-1 focus:ring-primary/50 text-right min-w-0"
+                          >
+                            <option value="">الحي / المجاورة: المنطقة كلها / غير محدد</option>
+                            {rowNeighborhoods.map((nb) => (
+                              <option key={nb.id} value={nb.id}>
+                                {nb.name}
+                              </option>
+                            ))}
+                          </select>
+                        );
+                      })()}
 
                       {/* Row 3: Address */}
                       <input

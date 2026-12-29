@@ -50,6 +50,7 @@ import {
   GeocodeSearchResult,
   GovernorateOption,
   IntakeType,
+  NeighborhoodOption,
   PaymentMethod,
   PriceCalculation,
   QuickOrderDraft,
@@ -89,6 +90,7 @@ import {
   saveSmartDefaults,
   SmartChipsHistory,
 } from '../utils/orderStorage';
+import { isPositiveId } from '../utils/whatsappParser';
 import { BulkOrderFinalItem, BulkSmartPasteModal } from './BulkSmartPasteModal';
 import { WaybillPrintModal } from './WaybillPrintModal';
 
@@ -117,6 +119,8 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 
   const [governorates, setGovernorates] = useState<GovernorateOption[]>([]);
   const [areas, setAreas] = useState<AreaOption[]>([]);
+  const [neighborhoods, setNeighborhoods] = useState<NeighborhoodOption[]>([]);
+  const [neighborhoodsByArea, setNeighborhoodsByArea] = useState<Record<string, NeighborhoodOption[]>>({});
   const [services, setServices] = useState<ServiceOption[]>([]);
   const [metaCurrency, setMetaCurrency] = useState<string | undefined>(undefined);
   const [metaLoading, setMetaLoading] = useState(true);
@@ -132,6 +136,9 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
   );
   const [areaId, setAreaId] = useState(
     () => initialDraft?.areaId || initialDefaults.areaId || ''
+  );
+  const [neighborhoodId, setNeighborhoodId] = useState(() =>
+    isSingleMap ? initialDraft?.neighborhoodId || '' : ''
   );
   // Street / map-synced address (separate from building/floor/apt so map NEVER wipes details)
   const [address, setAddress] = useState(() => initialDraft?.streetAddress || '');
@@ -251,6 +258,10 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       const meta = await fetchMeta();
       setGovernorates(meta.governorates);
       setAreas(meta.areas);
+      if (isSingleMap) {
+        setNeighborhoods(meta.neighborhoods || []);
+        setNeighborhoodsByArea(meta.neighborhoodsByArea || {});
+      }
       setServices(meta.services);
       if (meta.currencySymbol) {
         setMetaCurrency(meta.currencySymbol);
@@ -326,6 +337,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       customerPhone,
       governorateId,
       areaId,
+      ...(isSingleMap && neighborhoodId ? { neighborhoodId } : {}),
       streetAddress: address,
       addressDetail,
       intakeType,
@@ -346,6 +358,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     customerPhone,
     governorateId,
     areaId,
+    neighborhoodId,
     address,
     addressDetail,
     intakeType,
@@ -521,6 +534,43 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     [filteredAreas, areaId]
   );
 
+  const hasNeighborhoodFeature =
+    isSingleMap &&
+    (neighborhoods.length > 0 || Object.keys(neighborhoodsByArea).length > 0);
+
+  const areaNeighborhoods = useMemo(() => {
+    if (!hasNeighborhoodFeature || !isPositiveId(areaId)) return [];
+    const key = String(areaId).trim();
+    const mapped = neighborhoodsByArea[key];
+    if (Array.isArray(mapped) && mapped.length > 0) {
+      return mapped.filter((n) => isPositiveId(n.id));
+    }
+    return neighborhoods.filter(
+      (n) => isPositiveId(n.id) && String(n.areaId).trim() === key
+    );
+  }, [hasNeighborhoodFeature, areaId, neighborhoodsByArea, neighborhoods]);
+
+  const neighborhoodNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!hasNeighborhoodFeature) return map;
+    neighborhoods.forEach((n) => map.set(n.id, n.name));
+    Object.values(neighborhoodsByArea).forEach((list) => {
+      list.forEach((n) => map.set(n.id, n.name));
+    });
+    return map;
+  }, [hasNeighborhoodFeature, neighborhoods, neighborhoodsByArea]);
+
+  useEffect(() => {
+    if (!neighborhoodId) return;
+    if (!hasNeighborhoodFeature || !isPositiveId(areaId) || areaNeighborhoods.length === 0) {
+      setNeighborhoodId('');
+      return;
+    }
+    if (!areaNeighborhoods.some((n) => n.id === neighborhoodId)) {
+      setNeighborhoodId('');
+    }
+  }, [hasNeighborhoodFeature, areaId, areaNeighborhoods, neighborhoodId]);
+
   useEffect(() => {
     if (!governorateId) return;
     const numericVal = paymentMethod === 'cod' ? parseFloat(shipmentValue || '0') || 0 : 0;
@@ -531,6 +581,9 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         const res = await calculatePrice({
           governorate_id: governorateId,
           area_id: areaId || undefined,
+          ...(hasNeighborhoodFeature
+            ? { neighborhood_id: isPositiveId(neighborhoodId) ? neighborhoodId : null }
+            : {}),
           weight,
           shipment_value: numericVal,
           service_id: serviceId || undefined,
@@ -544,7 +597,16 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     }, 250);
 
     return () => clearTimeout(timer);
-  }, [governorateId, areaId, weight, shipmentValue, paymentMethod, serviceId]);
+  }, [
+    governorateId,
+    areaId,
+    neighborhoodId,
+    hasNeighborhoodFeature,
+    weight,
+    shipmentValue,
+    paymentMethod,
+    serviceId,
+  ]);
 
   // Initialize Leaflet Map for Recipient Location Picker only when liveMapEnabled is true
   useEffect(() => {
@@ -1050,6 +1112,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     setAllowExchange(false);
     setPieces(1);
     setNotes('');
+    setNeighborhoodId('');
     setConfirmedCoords(null);
     setHasMovedPin(false);
     setGeocodeQuery('');
@@ -1122,6 +1185,9 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       customerPhone: cleanedPhone,
       governorateId,
       areaId,
+      ...(hasNeighborhoodFeature
+        ? { neighborhoodId: isPositiveId(neighborhoodId) ? neighborhoodId : '' }
+        : {}),
       streetAddress: address.trim(),
       addressDetail: addressDetail.trim(),
       intakeType: isSingleMap ? 'pickup' : intakeType,
@@ -1197,6 +1263,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     setCustomerPhone(item.customerPhone);
     setGovernorateId(item.governorateId);
     setAreaId(item.areaId);
+    setNeighborhoodId(isSingleMap ? item.neighborhoodId || '' : '');
     setAddress(item.streetAddress);
     setAddressDetail(item.addressDetail);
     setIntakeType(isSingleMap ? 'pickup' : item.intakeType);
@@ -1257,6 +1324,9 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             customerName: it.customerName,
             governorateId: it.governorateId,
             areaId: it.areaId,
+            ...(hasNeighborhoodFeature
+              ? { neighborhoodId: isPositiveId(it.neighborhoodId) ? it.neighborhoodId : '' }
+              : {}),
             address: mergeFullAddress(it.streetAddress, it.addressDetail),
             mapsUrl: it.mapsUrl,
             lat: it.lat,
@@ -1378,6 +1448,13 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             phone: (item.customerPhone || '').trim(),
             governorate_id: item.governorateId,
             area_id: item.areaId || undefined,
+            ...(hasNeighborhoodFeature
+              ? {
+                  neighborhood_id: isPositiveId(item.neighborhoodId)
+                    ? item.neighborhoodId
+                    : null,
+                }
+              : {}),
             receiver_address: mergedAddr.trim(),
             address: mergedAddr.trim(),
             intake_type: isSingleMap ? 'pickup' : item.intakeType,
@@ -1498,6 +1575,9 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       customerPhone: normalizePhoneDigits(it.customerPhone),
       governorateId: it.governorateId || governorateId || governorates[0]?.id || '',
       areaId: it.areaId,
+      ...(hasNeighborhoodFeature
+        ? { neighborhoodId: isPositiveId(it.neighborhoodId) ? it.neighborhoodId : '' }
+        : {}),
       streetAddress: it.address,
       addressDetail: '',
       intakeType: isSingleMap ? 'pickup' : intakeType,
@@ -1541,6 +1621,13 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         phone: item.customerPhone.trim(),
         governorate_id: item.governorateId,
         area_id: item.areaId || undefined,
+        ...(hasNeighborhoodFeature
+          ? {
+              neighborhood_id: isPositiveId(item.neighborhoodId)
+                ? item.neighborhoodId
+                : null,
+            }
+          : {}),
         receiver_address: fullMergedAddress.trim(),
         address: fullMergedAddress.trim(),
         intake_type: isSingleMap ? 'pickup' : item.intakeType,
@@ -1902,6 +1989,9 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                     {[
                       govNameById.get(item.governorateId),
                       areaNameById.get(item.areaId),
+                      hasNeighborhoodFeature && item.neighborhoodId
+                        ? neighborhoodNameById.get(item.neighborhoodId)
+                        : undefined,
                       mergeFullAddress(item.streetAddress, item.addressDetail),
                     ]
                       .filter(Boolean)
@@ -2130,6 +2220,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                     setGovernorateId(nextGov);
                     const firstArea = areas.find((a) => a.governorateId === nextGov);
                     setAreaId(firstArea ? firstArea.id : '');
+                    setNeighborhoodId('');
                   }}
                   className="w-full appearance-none bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 pl-9 outline-none focus:bg-surface-container-high transition-colors text-right cursor-pointer disabled:opacity-60"
                 >
@@ -2155,7 +2246,10 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                 <select
                   disabled={metaLoading || filteredAreas.length === 0}
                   value={areaId}
-                  onChange={(e) => setAreaId(e.target.value)}
+                  onChange={(e) => {
+                    setAreaId(e.target.value);
+                    setNeighborhoodId('');
+                  }}
                   className="w-full appearance-none bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 pl-9 outline-none focus:bg-surface-container-high transition-colors text-right cursor-pointer disabled:opacity-60"
                 >
                   {filteredAreas.length === 0 ? (
@@ -2173,6 +2267,31 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             </div>
           </div>
 
+          {/* Optional Neighborhood / Sub-area (single_map only when area has neighborhoods) */}
+          {hasNeighborhoodFeature && areaNeighborhoods.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1">
+                <span>الحي / المجاورة</span>
+                <span className="text-[10px] font-normal text-outline">(اختياري)</span>
+              </label>
+              <div className="relative">
+                <select
+                  value={neighborhoodId}
+                  onChange={(e) => setNeighborhoodId(e.target.value)}
+                  className="w-full appearance-none bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 pl-9 outline-none focus:bg-surface-container-high transition-colors text-right cursor-pointer"
+                >
+                  <option value="">المنطقة كلها / غير محدد</option>
+                  {areaNeighborhoods.map((nb) => (
+                    <option key={nb.id} value={nb.id}>
+                      {nb.name}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-5 h-5 absolute left-3 top-2.5 text-on-surface-variant pointer-events-none" />
+              </div>
+            </div>
+          )}
+
           {/* Smart Chips for Merchant's Most-Used Areas */}
           {validAreaChips.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -2189,6 +2308,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                         setGovernorateId(areaObj.governorateId);
                       }
                       setAreaId(chip.value);
+                      setNeighborhoodId('');
                     }}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
                       isSelected
@@ -2303,6 +2423,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                         setGovernorateId(nextGov);
                         const firstArea = areas.find((a) => a.governorateId === nextGov);
                         setAreaId(firstArea ? firstArea.id : '');
+                        setNeighborhoodId('');
                       }}
                       className="w-full h-9 appearance-none bg-surface-container-lowest text-on-surface text-xs rounded-lg px-2.5 pl-8 outline-none focus:ring-1 focus:ring-primary/50 text-right cursor-pointer disabled:opacity-60"
                     >
@@ -2330,7 +2451,10 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                     <select
                       disabled={metaLoading || filteredAreas.length === 0}
                       value={areaId}
-                      onChange={(e) => setAreaId(e.target.value)}
+                      onChange={(e) => {
+                        setAreaId(e.target.value);
+                        setNeighborhoodId('');
+                      }}
                       className="w-full h-9 appearance-none bg-surface-container-lowest text-on-surface text-xs rounded-lg px-2.5 pl-8 outline-none focus:ring-1 focus:ring-primary/50 text-right cursor-pointer disabled:opacity-60"
                     >
                       {filteredAreas.length === 0 ? (
@@ -2973,6 +3097,8 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         <BulkSmartPasteModal
           governorates={governorates}
           areas={areas}
+          neighborhoods={hasNeighborhoodFeature ? neighborhoods : undefined}
+          neighborhoodsByArea={hasNeighborhoodFeature ? neighborhoodsByArea : undefined}
           defaultGovernorateId={governorateId}
           defaultAreaId={areaId}
           currencySymbol={activeCurrency}

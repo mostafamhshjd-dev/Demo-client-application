@@ -442,7 +442,8 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
                         <div className="flex flex-col">
                           <span className="text-sm font-bold text-on-surface">{s.customerName}</span>
                           <span className="text-xs text-on-surface-variant">
-                            {[s.governorate, s.area].filter(Boolean).join(' - ') || s.fullAddress}
+                            {[s.governorate, s.area, s.neighborhood].filter(Boolean).join(' - ') ||
+                              s.fullAddress}
                           </span>
                         </div>
                       </div>
