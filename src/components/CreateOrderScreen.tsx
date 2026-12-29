@@ -1094,7 +1094,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     const fullMergedAddress = mergeFullAddress(address, addressDetail);
 
     if (!trimmedReceiverName) {
-      setSubmitError('يرجى إدخال اسم المستلم.');
+      setSubmitError('يرجى إدخال اسم العميل / المستلم.');
       return null;
     }
     if (cleanedPhone.length < 8) {
@@ -1270,15 +1270,42 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
           }));
           const batchRes = await submitQuickOrderBatch(quickDrafts);
           summaryText = batchRes.batchesSummary?.message || batchRes.message;
+          const partialFailedList = batchRes.failedOrders || [];
+          const partialFailedIndices = new Set(
+            partialFailedList
+              .map((f) => f.index)
+              .filter((n): n is number => typeof n === 'number')
+          );
+          const partialFailedPhones = new Set(
+            partialFailedList
+              .map((f) => normalizePhoneDigits(f.phone || ''))
+              .filter(Boolean)
+          );
+          let trackCursor = 0;
           itemsToSend.forEach((it, idx) => {
-            const awb = batchRes.trackingNumbers[idx] || '';
+            const normPhone = normalizePhoneDigits(it.customerPhone);
+            const serverFail = partialFailedList.find(
+              (f) =>
+                (typeof f.index === 'number' && f.index === idx) ||
+                (f.phone && normalizePhoneDigits(f.phone) === normPhone)
+            );
+            if (serverFail || partialFailedIndices.has(idx) || partialFailedPhones.has(normPhone)) {
+              failedIds.add(it.localId);
+              failed.push({
+                customerName: it.customerName,
+                error: serverFail?.error || 'فشل الإرسال',
+              });
+              return;
+            }
+            const awb = batchRes.trackingNumbers[trackCursor] || '';
+            trackCursor += 1;
             const doorAmount = getCustomerDoorAmount({
               paymentMethod: it.paymentMethod,
               codAmount: it.codAmount,
               shippingFee: it.shippingFee ?? 0,
             });
             succeeded.push({
-              trackingNumber: awb || `#${idx + 1}`,
+              trackingNumber: awb || `#${trackCursor}`,
               customerName: it.customerName,
               customerPhone: it.customerPhone,
               codAmount: doorAmount,
@@ -1308,16 +1335,23 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             });
           });
           const sentIds = new Set(itemsToSend.map((it) => it.localId));
-          setCartItems((prev) => prev.filter((item) => !sentIds.has(item.localId)));
+          setCartItems((prev) =>
+            prev.filter((item) => !sentIds.has(item.localId) || failedIds.has(item.localId))
+          );
           const totalCod = succeeded.reduce((s, r) => s + r.codAmount, 0);
           setBatchResultBanner({
             totalOrders: itemsToSend.length,
             succeeded,
-            failed: [],
+            failed,
             totalCod,
             summaryText,
           });
-          onShowToast(`تم إرسال ${succeeded.length} طلبات بنجاح`);
+          if (failed.length > 0) {
+            setSubmitError(`نجح ${succeeded.length} · تعذر ${failed.length}: ${failed[0].error}`);
+            onShowToast(`نجح ${succeeded.length} · تعذر ${failed.length} (محفوظة في السلة)`);
+          } else {
+            onShowToast(`تم إرسال ${succeeded.length} طلبات بنجاح`);
+          }
           window.scrollTo({ top: 0, behavior: 'smooth' });
           return;
         } catch (err) {
@@ -1337,15 +1371,15 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
         const mergedAddr = mergeFullAddress(item.streetAddress, item.addressDetail);
         try {
           const payload: Parameters<typeof createShipment>[0] = {
-            receiver_name: item.customerName,
-            customer_name: item.customerName,
-            receiver_phone: item.customerPhone,
-            customer_phone: item.customerPhone,
-            phone: item.customerPhone,
+            receiver_name: (item.customerName || '').trim() || 'عميل',
+            customer_name: (item.customerName || '').trim() || 'عميل',
+            receiver_phone: (item.customerPhone || '').trim(),
+            customer_phone: (item.customerPhone || '').trim(),
+            phone: (item.customerPhone || '').trim(),
             governorate_id: item.governorateId,
             area_id: item.areaId || undefined,
-            receiver_address: mergedAddr,
-            address: mergedAddr,
+            receiver_address: mergedAddr.trim(),
+            address: mergedAddr.trim(),
             intake_type: isSingleMap ? 'pickup' : item.intakeType,
             weight: item.weight,
             pieces: item.pieces,
@@ -1460,7 +1494,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
   const toCartItemsFromBulk = (bulkItems: BulkOrderFinalItem[]): MultiOrderCartItem[] =>
     bulkItems.map((it) => ({
       localId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      customerName: it.customerName,
+      customerName: (it.customerName || '').trim() || 'عميل',
       customerPhone: normalizePhoneDigits(it.customerPhone),
       governorateId: it.governorateId || governorateId || governorates[0]?.id || '',
       areaId: it.areaId,
@@ -1500,15 +1534,15 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     setIsSubmitting(true);
     try {
       const payload: Parameters<typeof createShipment>[0] = {
-        receiver_name: item.customerName,
-        customer_name: item.customerName,
-        receiver_phone: item.customerPhone,
-        customer_phone: item.customerPhone,
-        phone: item.customerPhone,
+        receiver_name: item.customerName.trim(),
+        customer_name: item.customerName.trim(),
+        receiver_phone: item.customerPhone.trim(),
+        customer_phone: item.customerPhone.trim(),
+        phone: item.customerPhone.trim(),
         governorate_id: item.governorateId,
         area_id: item.areaId || undefined,
-        receiver_address: fullMergedAddress,
-        address: fullMergedAddress,
+        receiver_address: fullMergedAddress.trim(),
+        address: fullMergedAddress.trim(),
         intake_type: isSingleMap ? 'pickup' : item.intakeType,
         weight: item.weight,
         pieces: item.pieces,
@@ -2063,7 +2097,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
           {/* Recipient Full Name */}
           <div className="flex flex-col gap-1.5">
             <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1">
-              <span>اسم المستلم</span>
+              <span>اسم العميل / المستلم</span>
               <span className="text-error font-bold">*</span>
             </label>
             <div className="relative flex items-center">
@@ -2072,7 +2106,7 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                 required
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
-                placeholder="أدخل اسم المستلم الكامل"
+                placeholder="أدخل اسم العميل / المستلم الكامل"
                 className="w-full bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 pl-10 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors text-right"
               />
               <IdCard className="w-5 h-5 absolute left-3 text-on-surface-variant/60 pointer-events-none" />

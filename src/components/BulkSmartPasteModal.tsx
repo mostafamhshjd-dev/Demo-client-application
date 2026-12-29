@@ -458,6 +458,8 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
         readyCount += 1;
       }
       totalCod += cod;
+      const trimmedName = row.customerName.trim();
+      const needsNameReview = !trimmedName || trimmedName === 'عميل';
       return {
         missingPhone,
         missingAddress,
@@ -465,6 +467,7 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
         missingArea,
         missingRegion,
         missingAmount,
+        needsNameReview,
         isIncomplete,
         qty,
         cod,
@@ -846,13 +849,26 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
 
                       {/* Row 1: Name & Phone */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          value={row.customerName}
-                          onChange={(e) => updateRow(row.localId, { customerName: e.target.value })}
-                          placeholder="اسم المستلم"
-                          className="h-9 bg-surface-container-lowest rounded-lg px-2.5 text-xs text-on-surface outline-none focus:ring-1 focus:ring-primary/50 text-right w-full min-w-0"
-                        />
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <input
+                            type="text"
+                            value={row.customerName}
+                            onChange={(e) => updateRow(row.localId, { customerName: e.target.value })}
+                            placeholder="اسم العميل / المستلم *"
+                            className={`h-9 rounded-lg px-2.5 text-xs text-on-surface outline-none text-right w-full min-w-0 ${
+                              flag.needsNameReview
+                                ? 'bg-amber-500/15 ring-1 ring-amber-400 placeholder:text-amber-300/80'
+                                : 'bg-surface-container-lowest focus:ring-1 focus:ring-primary/50'
+                            }`}
+                          />
+                          {flag.needsNameReview && (
+                            <span className="text-[10px] font-semibold text-amber-300 px-1">
+                              {row.customerName.trim() === 'عميل'
+                                ? 'اسم افتراضي «عميل» — يُفضّل تعديله باسم العميل'
+                                : 'سيُرسل باسم «عميل» ما لم تدخل اسم المستلم'}
+                            </span>
+                          )}
+                        </div>
                         <input
                           type="tel"
                           inputMode="numeric"

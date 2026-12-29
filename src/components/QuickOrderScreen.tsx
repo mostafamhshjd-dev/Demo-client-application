@@ -722,7 +722,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       return null;
     }
     if (!cleanName) {
-      setFormError('أدخل اسم المستلم');
+      setFormError('أدخل اسم العميل / المستلم');
       return null;
     }
     if (governorates.length > 0 && !isPositiveId(governorateId)) {
@@ -941,6 +941,8 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   }, [hasOfferingBatch, activeDispatch?.batchIds.join(','), refreshBatchStatus]);
 
   const validateOrderBeforeSend = (order: QuickOrderDraft): string | null => {
+    const cleanName = (order.customerName || '').trim();
+    if (!cleanName) return 'أدخل اسم العميل / المستلم';
     const cleanPhone = cleanStandalonePhone(order.customerPhone).replace(/\D/g, '');
     if (cleanPhone.length < 10) return 'رقم الموبايل غير صالح';
     if (governorates.length > 0 && !isPositiveId(order.governorateId)) {
@@ -1180,7 +1182,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     bulkItems.map((it) => ({
       localId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       customerPhone: cleanStandalonePhone(it.customerPhone).replace(/\D/g, ''),
-      customerName: it.customerName,
+      customerName: (it.customerName || '').trim() || 'عميل',
       governorateId: it.governorateId || governorateId || governorates[0]?.id || '',
       areaId: it.areaId,
       address: it.address,
@@ -1668,7 +1670,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
           {/* 2. Customer Name */}
           <div className="flex flex-col gap-1.5">
             <label className="text-xs font-semibold text-on-surface-variant flex items-center gap-1">
-              <span>اسم المستلم</span>
+              <span>اسم العميل / المستلم</span>
               <span className="text-error font-bold">*</span>
             </label>
             <input
@@ -1676,7 +1678,7 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
               required={queuedOrders.length === 0 || hasAnyDraftInput}
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
-              placeholder="الاسم الكامل للمستلم"
+              placeholder="الاسم الكامل للعميل / المستلم"
               className="w-full h-11 bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-right"
             />
           </div>

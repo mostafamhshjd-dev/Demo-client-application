@@ -2332,14 +2332,14 @@ export async function createShipment(payload: {
 }): Promise<{ id: string; trackingNumber: string; message: string }> {
   const receiverName = (payload.receiver_name ?? payload.customer_name ?? '').trim();
   if (!receiverName) {
-    throw new ApiError('يرجى إدخال اسم المستلم (receiver_name).', 422);
+    throw new ApiError('يرجى إدخال اسم العميل / المستلم (receiver_name).', 422);
   }
   if (createShipmentInFlight) {
     throw new ApiError('جاري إرسال طلب إنشاء الشحنة بالفعل، يرجى الانتظار...', 429);
   }
 
-  const trimmedPhone = payload.customer_phone.trim();
-  const trimmedAddress = payload.address.trim();
+  const trimmedPhone = (payload.receiver_phone ?? payload.customer_phone ?? payload.phone ?? '').trim();
+  const trimmedAddress = (payload.receiver_address ?? payload.address ?? '').trim();
   const trimmedContent = payload.content_description?.trim();
   const body: Record<string, unknown> = {
     ...payload,
@@ -2353,6 +2353,10 @@ export async function createShipment(payload: {
     pieces: payload.pieces,
     quantity: payload.pieces,
   };
+  // Never overwrite merchant sender identity with receiver/customer form fields
+  delete body.sender_name;
+  delete body.sender_phone;
+  delete body.sender_address;
 
   if (trimmedContent) {
     body.content_description = trimmedContent;
@@ -3075,16 +3079,16 @@ export async function submitQuickOrderBatch(
 
   const tenantSlug = getStoredTenantSlug();
   const formattedOrders = orders.map((order) => {
-    const cleanName = order.customerName.trim();
-    const cleanPhone = order.customerPhone.trim();
-    const cleanAddress = order.address.trim();
-    const cleanContent = order.contentDescription.trim();
+    const cleanName = (order.customerName || '').trim() || 'عميل';
+    const cleanPhone = (order.customerPhone || '').trim();
+    const cleanAddress = (order.address || '').trim();
+    const cleanContent = (order.contentDescription || '').trim();
     const qty = Math.max(1, Math.floor(Number(order.quantity) || 1));
     const finalContent =
       qty > 1 && cleanContent && !cleanContent.includes(`${qty}`)
         ? `${cleanContent} (عدد ${qty})`
         : cleanContent || (qty > 1 ? `عدد ${qty}` : '');
-    const cleanNotes = order.notes.trim();
+    const cleanNotes = (order.notes || '').trim();
     const cleanMapsUrl = (order.mapsUrl || '').trim();
     const isPrepaid =
       order.paymentMethod === 'prepaid' ||
@@ -3143,6 +3147,10 @@ export async function submitQuickOrderBatch(
       item.lng = order.lng;
       item.address_lng = order.lng;
     }
+    // Never populate sender_name / sender_phone with customer/receiver data
+    delete item.sender_name;
+    delete item.sender_phone;
+    delete item.sender_address;
     return item;
   });
 
@@ -3160,10 +3168,121 @@ export async function submitQuickOrderBatch(
 
   createShipmentInFlight = true;
   try {
-    const res = await apiRequest<Record<string, unknown>>('/client/create_shipment.php', {
-      method: 'POST',
-      body,
-    });
+    let res: Record<string, unknown>;
+    try {
+      res = await apiRequest<Record<string, unknown>>('/client/create_shipment.php', {
+        method: 'POST',
+        body,
+      });
+    } catch (batchErr) {
+      // Live create_shipment.php may validate top-level single-order fields (e.g. receiver_name)
+      // when given a multi-order batch array. Fall back to sending each order with top-level
+      // receiver_name / receiver_phone / receiver_address so every order is created accurately.
+      const errMsg = batchErr instanceof Error ? batchErr.message.toLowerCase() : '';
+      const isSingleOrderSchemaRejection =
+        formattedOrders.length > 1 &&
+        batchErr instanceof ApiError &&
+        ([400, 404, 405, 422].includes(batchErr.status) ||
+          errMsg.includes('receiver_name') ||
+          errMsg.includes('receiver_phone') ||
+          errMsg.includes('receiver_address') ||
+          errMsg.includes('اسم المستلم'));
+
+      if (!isSingleOrderSchemaRejection) {
+        throw batchErr;
+      }
+
+      const fallbackBatchIds = new Set<string>();
+      const fallbackTracking: string[] = [];
+      const fallbackBatches: DispatchBatchItem[] = [];
+      const fallbackFailed: NonNullable<QuickBatchSubmitResult['failedOrders']> = [];
+
+      for (let i = 0; i < formattedOrders.length; i += 1) {
+        const singleOrder = formattedOrders[i];
+        const origOrder = orders[i];
+        const singleBody: Record<string, unknown> = {
+          ...singleOrder,
+          batch_mode: 0,
+          quick_order: 1,
+          auto_dispatch: 1,
+          auto_geocode: 1,
+          intake_type: 'pickup',
+          ...(tenantSlug ? { tenant_slug: tenantSlug, c: tenantSlug } : {}),
+        };
+        delete singleBody.sender_name;
+        delete singleBody.sender_phone;
+        delete singleBody.sender_address;
+
+        try {
+          const singleRes = await apiRequest<Record<string, unknown>>('/client/create_shipment.php', {
+            method: 'POST',
+            body: singleBody,
+          });
+          const sData = (singleRes.data as Record<string, unknown>) || singleRes;
+          const sObj =
+            sData.shipment && typeof sData.shipment === 'object'
+              ? (sData.shipment as Record<string, unknown>)
+              : sData;
+          const awb = nonEmptyStr(
+            sObj.tracking_number,
+            sObj.tracking_no,
+            sObj.awb,
+            sData.tracking_number,
+            singleRes.tracking_number
+          );
+          const bId = nonEmptyStr(
+            sData.batch_id,
+            singleRes.batch_id,
+            sData.dispatch_batch_id,
+            singleRes.dispatch_batch_id
+          );
+          if (awb) fallbackTracking.push(awb);
+          if (bId) {
+            fallbackBatchIds.add(bId);
+            fallbackBatches.push({
+              id: bId,
+              status: normalizeDispatchStatusKey(
+                sData.dispatch_status ?? singleRes.dispatch_status ?? 'offering'
+              ),
+              ordersCount: 1,
+              trackingNumbers: awb ? [awb] : [],
+            });
+          }
+        } catch (singleErr) {
+          fallbackFailed.push({
+            index: i,
+            phone: origOrder.customerPhone,
+            customerName: str(singleOrder.receiver_name, origOrder.customerName),
+            error:
+              singleErr instanceof ApiError
+                ? singleErr.message
+                : 'تعذر تسجيل هذا الطلب',
+          });
+        }
+      }
+
+      if (fallbackTracking.length === 0 && fallbackBatchIds.size === 0) {
+        const firstReason = fallbackFailed[0]?.error || 'تعذر تسجيل الطلبات';
+        throw new ApiError(firstReason, 422);
+      }
+
+      const succeededCount = formattedOrders.length - fallbackFailed.length;
+      return {
+        message:
+          fallbackFailed.length > 0
+            ? `تم إرسال ${succeededCount} طلبات بنجاح وتعذر ${fallbackFailed.length}`
+            : `تم إرسال جميع الطلبات بنجاح (${succeededCount})`,
+        batchIds: Array.from(fallbackBatchIds),
+        trackingNumbers: fallbackTracking,
+        ordersCount: succeededCount,
+        batchesSummary: {
+          ordersCount: succeededCount,
+          batchesCount: fallbackBatches.length || 1,
+        },
+        batches: fallbackBatches,
+        failedOrders: fallbackFailed.length > 0 ? fallbackFailed : undefined,
+      };
+    }
     const data = (res.data as Record<string, unknown>) || res;
 
     const rawBatchesList =
