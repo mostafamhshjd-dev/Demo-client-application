@@ -1315,29 +1315,45 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
     let summaryText: string | undefined;
 
     try {
+      const resolveBatchReceiverName = (item: unknown): string => {
+        if (!item || typeof item !== 'object') return '';
+        const rec = item as Record<string, unknown>;
+        const raw =
+          rec.receiver_name ??
+          rec.recipient_name ??
+          rec.customer_name ??
+          rec.customerName ??
+          rec.name ??
+          '';
+        return String(raw).trim();
+      };
+
       // If single_map mode with multiple orders, attempt server batch endpoint first to get batches_summary
       if (isSingleMap && itemsToSend.length > 1) {
         try {
-          const quickDrafts: QuickOrderDraft[] = itemsToSend.map((it) => ({
-            localId: it.localId,
-            customerPhone: it.customerPhone,
-            customerName: it.customerName,
-            governorateId: it.governorateId,
-            areaId: it.areaId,
-            ...(hasNeighborhoodFeature
-              ? { neighborhoodId: isPositiveId(it.neighborhoodId) ? it.neighborhoodId : '' }
-              : {}),
-            address: mergeFullAddress(it.streetAddress, it.addressDetail),
-            mapsUrl: it.mapsUrl,
-            lat: it.lat,
-            lng: it.lng,
-            contentDescription: it.contentDescription,
-            quantity: Math.max(1, it.pieces || 1),
-            paymentMethod: it.paymentMethod,
-            codAmount: isPrepaidPayment(it.paymentMethod) ? 0 : it.codAmount,
-            shippingFee: it.shippingFee,
-            notes: it.notes,
-          }));
+          const quickDrafts: QuickOrderDraft[] = itemsToSend.map((it) => {
+            const cleanReceiverName = resolveBatchReceiverName(it);
+            return {
+              localId: it.localId,
+              customerPhone: it.customerPhone,
+              customerName: cleanReceiverName,
+              governorateId: it.governorateId,
+              areaId: it.areaId,
+              ...(hasNeighborhoodFeature
+                ? { neighborhoodId: isPositiveId(it.neighborhoodId) ? it.neighborhoodId : '' }
+                : {}),
+              address: mergeFullAddress(it.streetAddress, it.addressDetail),
+              mapsUrl: it.mapsUrl,
+              lat: it.lat,
+              lng: it.lng,
+              contentDescription: it.contentDescription,
+              quantity: Math.max(1, it.pieces || 1),
+              paymentMethod: it.paymentMethod,
+              codAmount: isPrepaidPayment(it.paymentMethod) ? 0 : it.codAmount,
+              shippingFee: it.shippingFee,
+              notes: it.notes,
+            };
+          });
           const batchRes = await submitQuickOrderBatch(quickDrafts);
           summaryText = batchRes.batchesSummary?.message || batchRes.message;
           const partialFailedList = batchRes.failedOrders || [];
@@ -1438,11 +1454,20 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
       }
 
       for (const item of itemsToSend) {
+        const cleanReceiverName = resolveBatchReceiverName(item);
+        if (!cleanReceiverName) {
+          failedIds.add(item.localId);
+          failed.push({
+            customerName: item.customerPhone || 'طلب بدون اسم',
+            error: 'يرجى إدخال اسم المستلم (receiver_name).',
+          });
+          continue;
+        }
         const mergedAddr = mergeFullAddress(item.streetAddress, item.addressDetail);
         try {
           const payload: Parameters<typeof createShipment>[0] = {
-            receiver_name: (item.customerName || '').trim() || 'عميل',
-            customer_name: (item.customerName || '').trim() || 'عميل',
+            receiver_name: cleanReceiverName,
+            customer_name: cleanReceiverName,
             receiver_phone: (item.customerPhone || '').trim(),
             customer_phone: (item.customerPhone || '').trim(),
             phone: (item.customerPhone || '').trim(),

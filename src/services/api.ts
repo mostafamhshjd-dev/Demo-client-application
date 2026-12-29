@@ -1325,12 +1325,26 @@ function extractDirectReturnFields(
     'merchant_return_confirmed_at',
     'confirmed_at',
   ]);
+  const topStatusNorm = str(
+    pickStr(['status_key', 'status_code', 'shipment_status', 'status']) || ''
+  )
+    .trim()
+    .toLowerCase();
   const returnConfirmed =
     explicitConfirmed === true ||
     Boolean(returnConfirmedAt) ||
-    ['confirmed', 'received', 'completed', 'done', 'accepted', 'merchant_received', 'تم الاستلام'].some(
-      (tok) => statusNorm === tok || statusNorm.includes(tok)
-    );
+    statusNorm === 'returned_to_merchant' ||
+    topStatusNorm === 'returned_to_merchant' ||
+    [
+      'confirmed',
+      'received',
+      'completed',
+      'done',
+      'accepted',
+      'merchant_received',
+      'returned_to_merchant',
+      'تم الاستلام',
+    ].some((tok) => statusNorm === tok || statusNorm.includes(tok));
 
   const explicitPending = pickBool([
     'return_pending_confirmation',
@@ -2350,15 +2364,47 @@ export async function cancelShipment(shipmentId: string): Promise<string> {
   return str(res.message, 'تم إلغاء الشحنة بنجاح');
 }
 
+export async function fetchPendingReturns(): Promise<Shipment[]> {
+  const res = await apiRequest<Record<string, unknown>>('/client/pending_returns.php', {
+    method: 'GET',
+  });
+  const data = (res.data as Record<string, unknown>) || res;
+  const rawList =
+    (Array.isArray(data.pending_returns) ? data.pending_returns : null) ||
+    (Array.isArray(res.pending_returns) ? res.pending_returns : null) ||
+    (Array.isArray(data.returns) ? data.returns : null) ||
+    (Array.isArray(res.returns) ? res.returns : null) ||
+    (Array.isArray(data.shipments) ? data.shipments : null) ||
+    (Array.isArray(res.shipments) ? res.shipments : null) ||
+    (Array.isArray(data.items) ? data.items : null) ||
+    (Array.isArray(res.items) ? res.items : null) ||
+    (Array.isArray(res.data) ? res.data : null) ||
+    (Array.isArray(res) ? res : []);
+
+  return rawList
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => {
+      const mapped = mapShipment(item);
+      if (mapped.returnConfirmed) {
+        return mapped;
+      }
+      return {
+        ...mapped,
+        returnPendingConfirmation: true,
+        canConfirmReturn: true,
+      };
+    })
+    .filter((s) => Boolean(s.id) && !s.returnConfirmed);
+}
+
 export async function confirmReturnReceipt(
   shipmentId: string
 ): Promise<{ message: string; shipment?: Shipment }> {
-  const res = await apiRequest<Record<string, unknown>>('/client/shipment_details.php', {
+  const res = await apiRequest<Record<string, unknown>>('/client/confirm_return.php', {
     method: 'POST',
     body: {
       id: shipmentId,
       shipment_id: shipmentId,
-      action: 'confirm_return',
     },
   });
   const data = (res.data as Record<string, unknown>) || res;
@@ -2369,7 +2415,7 @@ export async function confirmReturnReceipt(
   return {
     message: str(
       res.message || data.message,
-      'تم تأكيد استلام المرتجع وتسجيله كـ «تم الاستلام» بنجاح'
+      'تم تأكيد استلام المرتجع وتحويله إلى returned_to_merchant وإسقاطه من عهدة المندوب'
     ),
     shipment: shipmentObj ? mapShipment(shipmentObj) : undefined,
   };
@@ -3464,6 +3510,19 @@ export async function lookupRecipientByPhone(
   };
 }
 
+function resolveItemReceiverName(item: unknown): string {
+  if (!item || typeof item !== 'object') return '';
+  const rec = item as Record<string, unknown>;
+  const raw =
+    rec.receiver_name ??
+    rec.recipient_name ??
+    rec.customer_name ??
+    rec.customerName ??
+    rec.name ??
+    '';
+  return String(raw).trim();
+}
+
 export async function submitQuickOrderBatch(
   orders: QuickOrderDraft[]
 ): Promise<QuickBatchSubmitResult> {
@@ -3475,9 +3534,26 @@ export async function submitQuickOrderBatch(
   }
 
   const tenantSlug = getStoredTenantSlug();
-  const formattedOrders = orders.map((order) => {
-    const cleanName = (order.customerName || '').trim() || 'عميل';
+  const localFailedOrders: NonNullable<QuickBatchSubmitResult['failedOrders']> = [];
+  const validEntries: Array<{
+    originalIndex: number;
+    order: QuickOrderDraft;
+    formatted: Record<string, unknown>;
+  }> = [];
+
+  orders.forEach((order, originalIndex) => {
+    const cleanName = resolveItemReceiverName(order);
     const cleanPhone = (order.customerPhone || '').trim();
+    if (!cleanName) {
+      localFailedOrders.push({
+        index: originalIndex,
+        phone: cleanPhone,
+        customerName: '',
+        error: 'يرجى إدخال اسم المستلم (receiver_name).',
+      });
+      return;
+    }
+
     const cleanAddress = (order.address || '').trim();
     const cleanContent = (order.contentDescription || '').trim();
     const qty = Math.max(1, Math.floor(Number(order.quantity) || 1));
@@ -3553,8 +3629,14 @@ export async function submitQuickOrderBatch(
     delete item.sender_name;
     delete item.sender_phone;
     delete item.sender_address;
-    return item;
+    validEntries.push({ originalIndex, order, formatted: item });
   });
+
+  if (validEntries.length === 0) {
+    throw new ApiError('يرجى إدخال اسم المستلم (receiver_name).', 422);
+  }
+
+  const formattedOrders = validEntries.map((e) => e.formatted);
 
   const body: Record<string, unknown> = {
     ...(formattedOrders.length === 1 ? formattedOrders[0] : {}),
@@ -3597,13 +3679,29 @@ export async function submitQuickOrderBatch(
       const fallbackBatchIds = new Set<string>();
       const fallbackTracking: string[] = [];
       const fallbackBatches: DispatchBatchItem[] = [];
-      const fallbackFailed: NonNullable<QuickBatchSubmitResult['failedOrders']> = [];
+      const fallbackFailed: NonNullable<QuickBatchSubmitResult['failedOrders']> = [
+        ...localFailedOrders,
+      ];
+      let fallbackCreatedCount = 0;
 
-      for (let i = 0; i < formattedOrders.length; i += 1) {
-        const singleOrder = formattedOrders[i];
-        const origOrder = orders[i];
+      for (let i = 0; i < validEntries.length; i += 1) {
+        const entry = validEntries[i];
+        const singleOrder = entry.formatted;
+        const origOrder = entry.order;
+        const singleName = resolveItemReceiverName(singleOrder);
+        if (!singleName) {
+          fallbackFailed.push({
+            index: entry.originalIndex,
+            phone: origOrder.customerPhone,
+            customerName: '',
+            error: 'يرجى إدخال اسم المستلم (receiver_name).',
+          });
+          continue;
+        }
         const singleBody: Record<string, unknown> = {
           ...singleOrder,
+          receiver_name: singleName,
+          customer_name: singleName,
           batch_mode: 0,
           quick_order: 1,
           auto_dispatch: 1,
@@ -3632,12 +3730,22 @@ export async function submitQuickOrderBatch(
             sData.tracking_number,
             singleRes.tracking_number
           );
+          const singleId = nonEmptyStr(
+            sObj.id,
+            sObj.shipment_id,
+            sData.id,
+            sData.shipment_id,
+            singleRes.id
+          );
           const bId = nonEmptyStr(
             sData.batch_id,
             singleRes.batch_id,
             sData.dispatch_batch_id,
             singleRes.dispatch_batch_id
           );
+          if (awb || singleId || bId) {
+            fallbackCreatedCount += 1;
+          }
           if (awb) fallbackTracking.push(awb);
           if (bId) {
             fallbackBatchIds.add(bId);
@@ -3652,9 +3760,9 @@ export async function submitQuickOrderBatch(
           }
         } catch (singleErr) {
           fallbackFailed.push({
-            index: i,
+            index: entry.originalIndex,
             phone: origOrder.customerPhone,
-            customerName: str(singleOrder.receiver_name, origOrder.customerName),
+            customerName: singleName,
             error:
               singleErr instanceof ApiError
                 ? singleErr.message
@@ -3663,12 +3771,16 @@ export async function submitQuickOrderBatch(
         }
       }
 
-      if (fallbackTracking.length === 0 && fallbackBatchIds.size === 0) {
+      if (
+        fallbackCreatedCount === 0 &&
+        fallbackTracking.length === 0 &&
+        fallbackBatchIds.size === 0
+      ) {
         const firstReason = fallbackFailed[0]?.error || 'تعذر تسجيل الطلبات';
         throw new ApiError(firstReason, 422);
       }
 
-      const succeededCount = formattedOrders.length - fallbackFailed.length;
+      const succeededCount = orders.length - fallbackFailed.length;
       return {
         message:
           fallbackFailed.length > 0
@@ -3780,15 +3892,21 @@ export async function submitQuickOrderBatch(
       (Array.isArray(res.orders_errors) ? res.orders_errors : null) ||
       [];
 
-    const failedOrders = rawFailed
+    const serverFailedOrders = rawFailed
       .map((entry) => {
         if (!entry || typeof entry !== 'object') return null;
         const f = entry as Record<string, unknown>;
         const errText = nonEmptyStr(f.error, f.message, f.reason);
         if (!errText) return null;
         const idxVal = num(f.index ?? f.order_index, NaN);
+        const mappedIndex =
+          !Number.isNaN(idxVal) && validEntries[idxVal]
+            ? validEntries[idxVal].originalIndex
+            : Number.isNaN(idxVal)
+            ? undefined
+            : idxVal;
         return {
-          index: Number.isNaN(idxVal) ? undefined : idxVal,
+          index: mappedIndex,
           phone: nonEmptyStr(f.receiver_phone, f.customer_phone, f.phone),
           customerName: nonEmptyStr(f.receiver_name, f.customer_name, f.name),
           error: errText,
@@ -3796,11 +3914,13 @@ export async function submitQuickOrderBatch(
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
 
+    const failedOrders = [...localFailedOrders, ...serverFailedOrders];
+
     return {
       message: str(res.message || data.message, 'تم استلام الطلبات وبدء التوزيع الذكي بنجاح'),
       batchIds: Array.from(batchIdsSet),
       trackingNumbers: Array.from(trackingSet),
-      ordersCount: batchesSummary?.ordersCount ?? (trackingSet.size || orders.length),
+      ordersCount: batchesSummary?.ordersCount ?? (trackingSet.size || validEntries.length),
       batchesSummary,
       batches,
       failedOrders: failedOrders.length > 0 ? failedOrders : undefined,

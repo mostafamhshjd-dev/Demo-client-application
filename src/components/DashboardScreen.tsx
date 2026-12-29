@@ -20,10 +20,11 @@ import {
   Wallet,
   Zap,
 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ApiError,
   confirmReturnReceipt,
+  fetchPendingReturns,
   getStoredCurrencySymbol,
 } from '../services/api';
 import {
@@ -85,6 +86,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const [confirmingReturn, setConfirmingReturn] = useState(false);
   const [confirmReturnError, setConfirmReturnError] = useState<string | null>(null);
   const [confirmedReturnIds, setConfirmedReturnIds] = useState<Set<string>>(() => new Set());
+  const [remotePendingReturns, setRemotePendingReturns] = useState<Shipment[]>([]);
   const stats = data?.stats || {
     total: 0,
     inWarehouse: 0,
@@ -99,11 +101,33 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const activeCurrency =
     data?.currencySymbol || merchant.currencySymbol || getStoredCurrencySymbol();
 
+  const loadPendingReturns = useCallback(async () => {
+    if (!isSingleMap) return;
+    try {
+      const list = await fetchPendingReturns();
+      setRemotePendingReturns(list);
+    } catch {
+      // Keep any pending returns already provided in dashboard payload
+    }
+  }, [isSingleMap]);
+
+  useEffect(() => {
+    if (!isSingleMap) {
+      setRemotePendingReturns([]);
+      return;
+    }
+    void loadPendingReturns();
+  }, [isSingleMap, data, loadPendingReturns]);
+
   const pendingReturns = useMemo(() => {
-    if (!isSingleMap || !data) return [];
+    if (!isSingleMap) return [];
     const seen = new Set<string>();
     const list: Shipment[] = [];
-    const sources = [...(data.pendingReturns || []), ...(data.recentShipments || [])];
+    const sources = [
+      ...remotePendingReturns,
+      ...(data?.pendingReturns || []),
+      ...(data?.recentShipments || []),
+    ];
     for (const s of sources) {
       if (!s.id || seen.has(s.id)) continue;
       if (confirmedReturnIds.has(s.id)) continue;
@@ -113,7 +137,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       }
     }
     return list;
-  }, [isSingleMap, data, confirmedReturnIds]);
+  }, [isSingleMap, remotePendingReturns, data, confirmedReturnIds]);
 
   const handleConfirmReturnSubmit = async () => {
     if (!returnToConfirm) return;
@@ -121,13 +145,16 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     setConfirmReturnError(null);
     try {
       const res = await confirmReturnReceipt(returnToConfirm.id);
+      const confirmedId = returnToConfirm.id;
       setConfirmedReturnIds((prev) => {
         const next = new Set(prev);
-        next.add(returnToConfirm.id);
+        next.add(confirmedId);
         return next;
       });
+      setRemotePendingReturns((prev) => prev.filter((item) => item.id !== confirmedId));
       setReturnToConfirm(null);
       onShowToast?.(res.message);
+      void loadPendingReturns();
       onRetry();
     } catch (err) {
       const msg =

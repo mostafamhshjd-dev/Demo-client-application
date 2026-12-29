@@ -1008,9 +1008,22 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
     };
   }, [hasOfferingBatch, activeDispatch?.batchIds.join(','), refreshBatchStatus]);
 
+  const resolveOrderReceiverName = (order: unknown): string => {
+    if (!order || typeof order !== 'object') return '';
+    const rec = order as Record<string, unknown>;
+    const raw =
+      rec.receiver_name ??
+      rec.recipient_name ??
+      rec.customer_name ??
+      rec.customerName ??
+      rec.name ??
+      '';
+    return String(raw).trim();
+  };
+
   const validateOrderBeforeSend = (order: QuickOrderDraft): string | null => {
-    const cleanName = (order.customerName || '').trim();
-    if (!cleanName) return 'أدخل اسم العميل / المستلم';
+    const cleanName = resolveOrderReceiverName(order);
+    if (!cleanName) return 'يرجى إدخال اسم المستلم (receiver_name).';
     const cleanPhone = cleanStandalonePhone(order.customerPhone).replace(/\D/g, '');
     if (cleanPhone.length < 10) return 'رقم الموبايل غير صالح';
     if (governorates.length > 0 && !isPositiveId(order.governorateId)) {
@@ -1033,8 +1046,10 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
       if (err) {
         invalidEntries.push({ order: { ...order, lastError: err }, reason: err });
       } else {
+        const cleanName = resolveOrderReceiverName(order);
         validOrders.push({
           ...order,
+          customerName: cleanName,
           customerPhone: cleanStandalonePhone(order.customerPhone).replace(/\D/g, ''),
           lastError: undefined,
         });
