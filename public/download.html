@@ -3,7 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>تحميل تطبيق التاجر</title>
+    <meta http-equiv="refresh" content="0; url=https://shipping-system.codix.uk/install-client.php" />
+    <script>
+      (function () {
+        var target = 'https://shipping-system.codix.uk/install-client.php';
+        try {
+          var code = new URLSearchParams(window.location.search).get('c');
+          code = code ? code.trim() : '';
+          if (code) {
+            target += '?c=' + encodeURIComponent(code);
+          }
+        } catch (e) {}
+        window.location.replace(target);
+      })();
+    </script>
+    <title>جاري التوجيه إلى صفحة تحميل تطبيق التاجر...</title>
     <meta
       name="description"
       content="صفحة التحميل الرسمية لتطبيق التاجر للأندرويد (APK) والآيفون (iOS)."

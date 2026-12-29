@@ -26,6 +26,7 @@ import {
   fetchInvoiceDetails,
   fetchInvoices,
   fetchProfile,
+  getInstallClientUrl,
   getStoredCurrencySymbol,
   getStoredTenantBranding,
   getStoredTenantSlug,
@@ -509,11 +510,7 @@ export const WalletAccountScreen: React.FC<WalletAccountScreenProps> = ({
               {/* Mobile APK & iOS Download Page Link (visible in browser) */}
               {!isInstalled && (
                 <a
-                  href={
-                    activeSlug
-                      ? `./download.html?c=${encodeURIComponent(activeSlug)}`
-                      : './download.html'
-                  }
+                  href={getInstallClientUrl(activeSlug)}
                   className="w-full p-3.5 flex items-center justify-between text-right hover:bg-surface-container-high transition-colors"
                 >
                   <div className="flex items-center gap-3">

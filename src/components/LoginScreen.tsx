@@ -20,6 +20,7 @@ import React, { useState } from 'react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   ApiError,
+  getInstallClientUrl,
   getStoredTenantSlug,
   loginMerchant,
 } from '../services/api';
@@ -287,9 +288,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </div>
         </div>
 
-        {!isInstalled && activeTenantSlug && (
+        {!isInstalled && (
           <a
-            href={`./download.html?c=${encodeURIComponent(activeTenantSlug)}`}
+            href={getInstallClientUrl(activeTenantSlug)}
             className="mt-3 w-full py-2.5 px-4 rounded-xl bg-surface-container border border-outline-variant/25 hover:bg-surface-container-high text-secondary text-xs font-bold flex items-center justify-center gap-2 transition-colors"
           >
             <Smartphone className="w-4 h-4 shrink-0" />

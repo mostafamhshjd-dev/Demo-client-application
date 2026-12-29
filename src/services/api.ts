@@ -356,6 +356,15 @@ export function getTenantManifestUrl(slug?: string): string {
   return `${manifestApiBase}/tenant/manifest.php?c=${encodeURIComponent(cleanSlug)}&app=client`;
 }
 
+export const INSTALL_CLIENT_BASE_URL = 'https://shipping-system.codix.uk/install-client.php';
+
+export function getInstallClientUrl(slug?: string): string {
+  const cleanSlug = (slug ?? getStoredTenantSlug()).trim();
+  return cleanSlug
+    ? `${INSTALL_CLIENT_BASE_URL}?c=${encodeURIComponent(cleanSlug)}`
+    : INSTALL_CLIENT_BASE_URL;
+}
+
 export function getPrintShipmentUrl(shipmentId: string, tenantSlug?: string): string {
   const slug = (tenantSlug ?? getStoredTenantSlug()).trim();
   const base = `${PRINT_SHIPMENT_BASE_URL}?ids=${encodeURIComponent(shipmentId)}`;

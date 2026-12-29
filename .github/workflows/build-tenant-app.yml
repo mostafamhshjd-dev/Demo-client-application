@@ -188,12 +188,15 @@ jobs:
 
           icon_url = (os.environ.get('ICON_512_URL') or '').strip()
           logo_url = (os.environ.get('LOGO_URL') or '').strip()
-          candidates = [u for u in (icon_url, logo_url) if u]
 
-          fallback_paths = [
-              'public/pwa-512x512.png',
-              'public/assets/aistudio/webstack-logo_e36329d4.png',
-          ]
+          candidates = []
+          for raw_u in (icon_url, logo_url):
+              if raw_u and raw_u not in candidates:
+                  candidates.append(raw_u)
+              if raw_u and 'client-icon-512.png' in raw_u:
+                  alt_u = raw_u.replace('client-icon-512.png', 'icon-512.png')
+                  if alt_u not in candidates:
+                      candidates.append(alt_u)
 
           source_img = None
           used_source = ''
@@ -223,14 +226,10 @@ jobs:
                   print(f'::warning::Failed to download/decode icon from {url}: {exc}')
 
           if source_img is None:
-              for fp in fallback_paths:
-                  if os.path.exists(fp):
-                      source_img = Image.open(fp).convert('RGBA')
-                      used_source = fp
-                      break
-
-          if source_img is None:
-              print('::warning::No custom or fallback icon image found; keeping default Capacitor Android icons.')
+              if candidates:
+                  print('::error::Failed to download tenant icon from all provided URLs (refusing to fall back to default WebStack logo).')
+                  sys.exit(1)
+              print('::warning::No icon_512_url or logo_url provided; keeping Capacitor default icon.')
               sys.exit(0)
 
           print(f'Generating Android launcher & Play Store icons from: {used_source}')
