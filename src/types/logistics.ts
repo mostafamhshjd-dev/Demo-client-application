@@ -79,6 +79,15 @@ export interface Shipment {
   timeline: TrackingStep[];
   canCancel: boolean;
   mapLocation?: MapLocation;
+  returnStatus?: string;
+  returnPendingConfirmation?: boolean;
+  returnConfirmed?: boolean;
+  returnType?: 'full' | 'partial';
+  returnDetails?: string;
+  deliveredDetails?: string;
+  returnRequestedAt?: string;
+  returnConfirmedAt?: string;
+  canConfirmReturn?: boolean;
 }
 
 export interface DashboardStats {
@@ -96,6 +105,8 @@ export interface DashboardData {
   pendingBalance: number;
   currencySymbol?: string;
   recentShipments: Shipment[];
+  pendingReturns?: Shipment[];
+  pendingReturnsCount?: number;
 }
 
 export interface ShipmentsListResponse {

@@ -1229,6 +1229,230 @@ function mapShipment(raw: Record<string, unknown>, fallbackCurrency?: string): S
     ),
     canCancel: statusId === 1 || statusId === 2,
     mapLocation: parseMapLocation([raw], statusKey, statusLabel, statusId),
+    ...extractDirectReturnFields(raw, statusId),
+  };
+}
+
+function formatReturnItemsList(rawItems: unknown): string | undefined {
+  if (!rawItems) return undefined;
+  if (typeof rawItems === 'string') {
+    const clean = rawItems.trim();
+    return clean || undefined;
+  }
+  if (Array.isArray(rawItems)) {
+    const parts = rawItems
+      .map((entry) => {
+        if (typeof entry === 'string') return entry.trim();
+        if (entry && typeof entry === 'object') {
+          const obj = entry as Record<string, unknown>;
+          const label = nonEmptyStr(obj.name, obj.title, obj.item, obj.product, obj.description, obj.label);
+          const qty = firstDefinedNum(obj.qty, obj.quantity, obj.count, obj.pieces);
+          if (label && qty !== undefined && qty > 0) return `${label} (${qty})`;
+          if (label) return label;
+        }
+        return '';
+      })
+      .filter(Boolean);
+    return parts.length > 0 ? parts.join('، ') : undefined;
+  }
+  return undefined;
+}
+
+function extractDirectReturnFields(
+  raw: Record<string, unknown>,
+  statusId: number,
+  extraContainers: Array<Record<string, unknown> | undefined> = []
+): Pick<
+  Shipment,
+  | 'returnStatus'
+  | 'returnPendingConfirmation'
+  | 'returnConfirmed'
+  | 'returnType'
+  | 'returnDetails'
+  | 'deliveredDetails'
+  | 'returnRequestedAt'
+  | 'returnConfirmedAt'
+  | 'canConfirmReturn'
+> {
+  const containers: Record<string, unknown>[] = [raw];
+  for (const c of extraContainers) {
+    if (c && typeof c === 'object') containers.push(c);
+  }
+  for (const c of [...containers]) {
+    const nested =
+      (c.return_info as Record<string, unknown> | undefined) ||
+      (c.return_handover as Record<string, unknown> | undefined) ||
+      (c.direct_return as Record<string, unknown> | undefined) ||
+      (c.return_request as Record<string, unknown> | undefined);
+    if (nested && typeof nested === 'object') {
+      containers.push(nested);
+    }
+  }
+
+  const pickStr = (keys: string[]): string | undefined => firstInOrderedContainers(containers, keys);
+  const pickBool = (keys: string[]): boolean | undefined => {
+    for (const c of containers) {
+      for (const k of keys) {
+        if (c[k] !== undefined && c[k] !== null && c[k] !== '') {
+          const parsed = boolVal(c[k]);
+          if (parsed !== undefined) return parsed;
+        }
+      }
+    }
+    return undefined;
+  };
+
+  const returnStatusRaw = pickStr([
+    'return_status',
+    'return_handover_status',
+    'merchant_return_status',
+    'return_confirmation_status',
+    'handover_status',
+  ]);
+  const statusNorm = (returnStatusRaw || '').trim().toLowerCase();
+
+  const explicitConfirmed = pickBool([
+    'return_confirmed',
+    'return_received',
+    'merchant_return_confirmed',
+    'is_return_confirmed',
+    'is_return_received',
+  ]);
+  const returnConfirmedAt = pickStr([
+    'return_confirmed_at',
+    'return_received_at',
+    'merchant_confirmed_return_at',
+    'merchant_return_confirmed_at',
+    'confirmed_at',
+  ]);
+  const returnConfirmed =
+    explicitConfirmed === true ||
+    Boolean(returnConfirmedAt) ||
+    ['confirmed', 'received', 'completed', 'done', 'accepted', 'merchant_received', 'تم الاستلام'].some(
+      (tok) => statusNorm === tok || statusNorm.includes(tok)
+    );
+
+  const explicitPending = pickBool([
+    'return_pending_confirmation',
+    'awaiting_return_confirmation',
+    'awaiting_merchant_return_confirmation',
+    'return_handover_requested',
+    'pending_return_confirmation',
+    'is_pending_return',
+  ]);
+  const explicitCanConfirm = pickBool([
+    'can_confirm_return',
+    'can_confirm_return_receipt',
+    'merchant_can_confirm_return',
+  ]);
+  const returnRequestedAt = pickStr([
+    'return_requested_at',
+    'return_handover_requested_at',
+    'merchant_return_requested_at',
+    'handover_requested_at',
+    'requested_at',
+  ]);
+
+  const statusSaysPending =
+    !returnConfirmed &&
+    [
+      'pending',
+      'pending_confirmation',
+      'awaiting_confirmation',
+      'awaiting_merchant',
+      'requested',
+      'handover_requested',
+      'in_handover',
+      'waiting_merchant',
+      'بانتظار التأكيد',
+      'بانتظار تأكيد',
+      'بانتظار الاستلام',
+    ].some((tok) => statusNorm === tok || statusNorm.includes(tok));
+
+  const returnPendingConfirmation =
+    !returnConfirmed &&
+    (explicitPending === true ||
+      explicitCanConfirm === true ||
+      statusSaysPending ||
+      (Boolean(returnRequestedAt) && !returnConfirmed));
+
+  const returnTypeRaw = (
+    pickStr(['return_type', 'return_kind', 'handover_type', 'delivery_return_type']) || ''
+  )
+    .trim()
+    .toLowerCase();
+  const explicitPartial = pickBool(['is_partial_return', 'is_partial', 'partial_return']);
+  let returnType: Shipment['returnType'];
+  if (
+    explicitPartial === true ||
+    returnTypeRaw === 'partial' ||
+    returnTypeRaw.includes('جزئ') ||
+    statusId === 10
+  ) {
+    returnType = 'partial';
+  } else if (
+    explicitPartial === false ||
+    returnTypeRaw === 'full' ||
+    returnTypeRaw.includes('كل')
+  ) {
+    returnType = 'full';
+  } else if (returnPendingConfirmation || returnConfirmed) {
+    returnType = 'full';
+  }
+
+  let returnDetails: string | undefined;
+  let deliveredDetails: string | undefined;
+  for (const c of containers) {
+    if (!returnDetails) {
+      returnDetails = formatReturnItemsList(
+        c.return_details ??
+          c.returned_items ??
+          c.return_items ??
+          c.partial_return_details ??
+          c.return_description ??
+          c.return_note ??
+          c.return_reason
+      );
+    }
+    if (!deliveredDetails) {
+      deliveredDetails = formatReturnItemsList(
+        c.delivered_items ??
+          c.delivered_details ??
+          c.partial_delivered_details ??
+          c.delivered_description ??
+          c.delivered_note
+      );
+    }
+  }
+
+  const canConfirmReturn =
+    explicitCanConfirm !== undefined
+      ? explicitCanConfirm && !returnConfirmed
+      : returnPendingConfirmation;
+
+  const hasAnyReturnInfo =
+    Boolean(returnStatusRaw) ||
+    returnPendingConfirmation ||
+    returnConfirmed ||
+    Boolean(returnDetails) ||
+    Boolean(deliveredDetails) ||
+    Boolean(returnRequestedAt) ||
+    Boolean(returnConfirmedAt);
+
+  if (!hasAnyReturnInfo) {
+    return {};
+  }
+
+  return {
+    returnStatus: returnStatusRaw,
+    returnPendingConfirmation,
+    returnConfirmed,
+    returnType,
+    returnDetails,
+    deliveredDetails,
+    returnRequestedAt,
+    returnConfirmedAt,
+    canConfirmReturn,
   };
 }
 
@@ -1854,6 +2078,46 @@ export async function fetchDashboard(): Promise<DashboardData> {
     inWarehouse + inTransit + delivered + returned + cancelled
   );
 
+  const rawPendingReturns =
+    (Array.isArray(data.pending_returns) ? data.pending_returns : null) ||
+    (Array.isArray(res.pending_returns) ? res.pending_returns : null) ||
+    (Array.isArray(data.pending_return_shipments) ? data.pending_return_shipments : null) ||
+    (Array.isArray(res.pending_return_shipments) ? res.pending_return_shipments : null) ||
+    (Array.isArray(data.awaiting_return_confirmations)
+      ? data.awaiting_return_confirmations
+      : null) ||
+    (Array.isArray(res.awaiting_return_confirmations)
+      ? res.awaiting_return_confirmations
+      : null) ||
+    (Array.isArray(data.returns_pending_confirmation)
+      ? data.returns_pending_confirmation
+      : null) ||
+    (Array.isArray(res.returns_pending_confirmation)
+      ? res.returns_pending_confirmation
+      : null);
+
+  const pendingReturns = rawPendingReturns
+    ? rawPendingReturns.map((item) => {
+        const mapped = mapShipment((item || {}) as Record<string, unknown>, currencySymbol);
+        // Items returned explicitly inside pending_returns array are awaiting merchant confirmation
+        if (!mapped.returnConfirmed && !mapped.returnPendingConfirmation) {
+          mapped.returnPendingConfirmation = true;
+          mapped.canConfirmReturn = true;
+          if (!mapped.returnType) {
+            mapped.returnType = mapped.statusId === 10 ? 'partial' : 'full';
+          }
+        }
+        return mapped;
+      })
+    : undefined;
+
+  const pendingReturnsCountRaw = firstDefinedNum(
+    statsObj.pending_returns_count,
+    statsObj.pending_returns,
+    data.pending_returns_count,
+    res.pending_returns_count
+  );
+
   return {
     stats: {
       total,
@@ -1871,6 +2135,12 @@ export async function fetchDashboard(): Promise<DashboardData> {
           .slice(0, 10)
           .map((item) => mapShipment((item || {}) as Record<string, unknown>, currencySymbol))
       : [],
+    ...(pendingReturns ? { pendingReturns } : {}),
+    ...(pendingReturnsCountRaw !== undefined
+      ? { pendingReturnsCount: pendingReturnsCountRaw }
+      : pendingReturns
+      ? { pendingReturnsCount: pendingReturns.length }
+      : {}),
   };
 }
 
@@ -2042,6 +2312,10 @@ export async function fetchShipmentDetails(id: string): Promise<Shipment> {
       mapped.timeline = topMapped;
     }
   }
+  const topReturnFields = extractDirectReturnFields(shipmentObj, mapped.statusId, [data, res]);
+  if (Object.keys(topReturnFields).length > 0) {
+    Object.assign(mapped, topReturnFields);
+  }
   mapped.mapLocation = parseMapLocation(
     [shipmentObj, data, res],
     mapped.statusKey,
@@ -2074,6 +2348,31 @@ export async function cancelShipment(shipmentId: string): Promise<string> {
     },
   });
   return str(res.message, 'تم إلغاء الشحنة بنجاح');
+}
+
+export async function confirmReturnReceipt(
+  shipmentId: string
+): Promise<{ message: string; shipment?: Shipment }> {
+  const res = await apiRequest<Record<string, unknown>>('/client/shipment_details.php', {
+    method: 'POST',
+    body: {
+      id: shipmentId,
+      shipment_id: shipmentId,
+      action: 'confirm_return',
+    },
+  });
+  const data = (res.data as Record<string, unknown>) || res;
+  const shipmentObj =
+    data.shipment && typeof data.shipment === 'object'
+      ? (data.shipment as Record<string, unknown>)
+      : undefined;
+  return {
+    message: str(
+      res.message || data.message,
+      'تم تأكيد استلام المرتجع وتسجيله كـ «تم الاستلام» بنجاح'
+    ),
+    shipment: shipmentObj ? mapShipment(shipmentObj) : undefined,
+  };
 }
 
 // 4. Meta, Price Calculator, Scoped Geocode Search & Create Shipment API

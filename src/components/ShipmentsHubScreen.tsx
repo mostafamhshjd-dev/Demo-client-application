@@ -445,6 +445,15 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
                             {[s.governorate, s.area, s.neighborhood].filter(Boolean).join(' - ') ||
                               s.fullAddress}
                           </span>
+                          {isSingleMap && s.returnPendingConfirmation && !s.returnConfirmed && (
+                            <span className="mt-1 inline-flex items-center gap-1 self-start px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-400 text-[10px] font-bold">
+                              <RotateCcw className="w-3 h-3 shrink-0" />
+                              <span>
+                                مرتجع بانتظار تأكيد الاستلام
+                                {s.returnType === 'partial' ? ' (جزئي)' : ' (كلي)'}
+                              </span>
+                            </span>
+                          )}
                         </div>
                       </div>
 

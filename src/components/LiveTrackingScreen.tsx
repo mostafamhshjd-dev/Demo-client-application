@@ -16,9 +16,11 @@ import {
   MessageCircle,
   MessageSquarePlus,
   Package,
+  PackageCheck,
   Phone,
   Printer,
   RefreshCw,
+  RotateCcw,
   Send,
   Share2,
   Truck,
@@ -39,6 +41,7 @@ import {
   addMerchantNote,
   ApiError,
   cancelShipment,
+  confirmReturnReceipt,
   fetchShipmentDetails,
   getStoredCurrencySymbol,
   getStoredTenantBranding,
@@ -68,6 +71,7 @@ import {
 import { createShipmentPinIcon, getShipmentPinVisual } from '../utils/mapMarkers';
 import { formatTelHref, formatWhatsAppHref } from '../utils/phone';
 import { AnimatedAvatar } from './AnimatedAvatar';
+import { ReturnConfirmModal } from './ReturnConfirmModal';
 import { SafeImage } from './SafeImage';
 import { WaybillPrintModal } from './WaybillPrintModal';
 
@@ -299,6 +303,9 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
 
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
+  const [returnConfirmOpen, setReturnConfirmOpen] = useState(false);
+  const [isConfirmingReturn, setIsConfirmingReturn] = useState(false);
+  const [returnConfirmError, setReturnConfirmError] = useState<string | null>(null);
   const [isMapExpanded, setIsMapExpanded] = useState(false);
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const [printModalOpen, setPrintModalOpen] = useState(false);
@@ -468,6 +475,41 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
       onShowToast(err instanceof ApiError ? err.message : 'تعذر إلغاء الشحنة');
     } finally {
       setIsCancelling(false);
+    }
+  };
+
+  const handleConfirmReturnReceipt = async () => {
+    if (!shipment) return;
+    setIsConfirmingReturn(true);
+    setReturnConfirmError(null);
+    try {
+      const res = await confirmReturnReceipt(shipment.id);
+      setReturnConfirmOpen(false);
+      setShipment((prev) =>
+        prev
+          ? res.shipment
+            ? { ...prev, ...res.shipment, returnPendingConfirmation: false, returnConfirmed: true, canConfirmReturn: false }
+            : {
+                ...prev,
+                returnPendingConfirmation: false,
+                returnConfirmed: true,
+                canConfirmReturn: false,
+                returnConfirmedAt: new Date().toISOString(),
+              }
+          : prev
+      );
+      onShowToast(res.message);
+      await loadDetails({ showSkeleton: false });
+      onShipmentUpdated();
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : 'تعذر تأكيد استلام المرتجع، يرجى المحاولة مرة أخرى';
+      setReturnConfirmError(msg);
+      onShowToast(msg);
+    } finally {
+      setIsConfirmingReturn(false);
     }
   };
 
@@ -653,6 +695,140 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Direct Merchant Return Handover Card (single_map ONLY) */}
+            {isSingleMap &&
+              (shipment.returnPendingConfirmation && !shipment.returnConfirmed ? (
+                <section className="bg-amber-500/10 border border-amber-500/35 rounded-2xl p-4 shadow-md space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
+                        <RotateCcw className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h2 className="text-sm sm:text-base font-bold text-on-surface">
+                          مرتجعات بانتظار تأكيد الاستلام
+                        </h2>
+                        <p className="text-[11px] text-on-surface-variant">
+                          طلب المندوب تسليم هذا المرتجع إليك مباشرة — أكّد الاستلام لإسقاطه من عهدته.
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-md text-xs font-bold ${
+                        shipment.returnType === 'partial'
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : 'bg-error/15 text-error'
+                      }`}
+                    >
+                      {shipment.returnType === 'partial' ? 'مرتجع جزئي' : 'مرتجع كلي'}
+                    </span>
+                  </div>
+
+                  <div className="bg-surface-container rounded-xl p-3.5 space-y-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-on-surface-variant">رقم الشحنة:</span>
+                      <span className="font-telemetry font-bold text-primary" dir="ltr">
+                        {shipment.trackingNumber}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-on-surface-variant">المندوب:</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-on-surface">
+                          {courierName || 'غير محدد'}
+                        </span>
+                        {courierPhone && (
+                          <a
+                            href={formatTelHref(courierPhone)}
+                            className="inline-flex items-center gap-1 text-[11px] font-telemetry font-bold text-primary hover:underline"
+                            dir="ltr"
+                          >
+                            <Phone className="w-3 h-3" />
+                            <span>{courierPhone}</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                    {shipment.returnDetails && (
+                      <div className="pt-2 border-t border-outline-variant/15">
+                        <span className="text-[11px] font-semibold text-error">
+                          الجزء المرتجع:{' '}
+                        </span>
+                        <span className="text-on-surface leading-relaxed">
+                          {shipment.returnDetails}
+                        </span>
+                      </div>
+                    )}
+                    {shipment.returnType === 'partial' && shipment.deliveredDetails && (
+                      <div className="pt-1.5">
+                        <span className="text-[11px] font-semibold text-secondary">
+                          الجزء المُسلّم للعميل:{' '}
+                        </span>
+                        <span className="text-on-surface leading-relaxed">
+                          {shipment.deliveredDetails}
+                        </span>
+                      </div>
+                    )}
+                    {shipment.returnRequestedAt && (
+                      <div className="pt-1.5 text-[11px] text-on-surface-variant font-telemetry">
+                        وقت طلب تسليم المرتجع:{' '}
+                        <span dir="ltr" className="inline-block">
+                          {formatTimelineDateTime(shipment.returnRequestedAt)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReturnConfirmError(null);
+                      setReturnConfirmOpen(true);
+                    }}
+                    className="w-full h-11 rounded-xl bg-secondary hover:bg-secondary/90 text-on-secondary text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-colors"
+                  >
+                    <PackageCheck className="w-5 h-5" />
+                    <span>تأكيد استلام المرتجع</span>
+                  </button>
+                </section>
+              ) : shipment.returnConfirmed ? (
+                <section className="bg-secondary/10 border border-secondary/30 rounded-2xl p-4 shadow-sm space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-secondary">
+                      <PackageCheck className="w-5 h-5 shrink-0" />
+                      <h2 className="text-sm font-bold">تم تأكيد استلام المرتجع</h2>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-md bg-secondary/15 text-secondary text-[11px] font-bold">
+                      {shipment.returnType === 'partial' ? 'مرتجع جزئي' : 'مرتجع كلي'}
+                    </span>
+                  </div>
+                  {(shipment.returnDetails || shipment.deliveredDetails || shipment.returnConfirmedAt) && (
+                    <div className="text-xs text-on-surface-variant space-y-1">
+                      {shipment.returnDetails && (
+                        <p>
+                          <span className="font-semibold text-on-surface">الجزء المرتجع: </span>
+                          {shipment.returnDetails}
+                        </p>
+                      )}
+                      {shipment.returnType === 'partial' && shipment.deliveredDetails && (
+                        <p>
+                          <span className="font-semibold text-on-surface">الجزء المُسلّم: </span>
+                          {shipment.deliveredDetails}
+                        </p>
+                      )}
+                      {shipment.returnConfirmedAt && (
+                        <p className="font-telemetry text-[11px]">
+                          وقت التأكيد:{' '}
+                          <span dir="ltr" className="inline-block">
+                            {formatTimelineDateTime(shipment.returnConfirmedAt)}
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </section>
+              ) : null)}
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* Left Column on Desktop */}
@@ -1458,6 +1634,20 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
           isSingleBranch={isSingleBranch}
           currencySymbol={activeCurrency}
           onClose={() => setPrintModalOpen(false)}
+        />
+      )}
+
+      {isSingleMap && returnConfirmOpen && shipment && (
+        <ReturnConfirmModal
+          shipment={shipment}
+          isSubmitting={isConfirmingReturn}
+          error={returnConfirmError}
+          onConfirm={() => void handleConfirmReturnReceipt()}
+          onClose={() => {
+            if (isConfirmingReturn) return;
+            setReturnConfirmOpen(false);
+            setReturnConfirmError(null);
+          }}
         />
       )}
     </div>

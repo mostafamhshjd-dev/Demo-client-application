@@ -454,6 +454,7 @@ export default function App() {
             navigateTo('shipments-hub');
           }}
           onRequestPayout={() => navigateTo('merchant-wallet-account')}
+          onShowToast={showToast}
         />
       )}
 
