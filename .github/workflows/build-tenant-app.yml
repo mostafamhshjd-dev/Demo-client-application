@@ -135,6 +135,15 @@ jobs:
             ...(config.android || {}),
             allowMixedContent: false,
           };
+          config.plugins = {
+            ...(config.plugins || {}),
+            SplashScreen: {
+              ...((config.plugins && config.plugins.SplashScreen) || {}),
+              backgroundColor: '#0f172a',
+              showSpinner: false,
+              launchAutoHide: true,
+            },
+          };
 
           fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n', 'utf8');
 
@@ -248,20 +257,24 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Generate Android Mipmap Icons
+      - name: Generate Android Mipmap & Splash Icons
         run: |
           python3 - <<'EOF'
           import os
+          import re
           import sys
-          from PIL import Image, ImageOps
+          from PIL import Image, ImageDraw, ImageOps
 
           source_path = os.path.join('assets', 'tenant-source-icon.png')
           if not os.path.isfile(source_path):
-              print('::warning::assets/tenant-source-icon.png not found; keeping Capacitor default icon.')
+              print('::warning::assets/tenant-source-icon.png not found; keeping Capacitor default icon & splash.')
               sys.exit(0)
 
           source_img = Image.open(source_path).convert('RGBA')
-          print(f'Generating Android launcher & Play Store icons from: {source_path}')
+          print(f'Generating Android launcher, Play Store & Splash icons from: {source_path}')
+
+          SPLASH_BG_HEX = '#0f172a'
+          SPLASH_BG_RGBA = (15, 23, 42, 255)
 
           def make_square(img, size, pad_ratio=1.0, bg_rgba=(255, 255, 255, 255)):
               inner = max(1, int(round(size * pad_ratio)))
@@ -272,7 +285,6 @@ jobs:
               return canvas
 
           def make_round(square_img):
-              from PIL import ImageDraw
               size = square_img.size[0]
               mask = Image.new('L', (size, size), 0)
               draw = ImageDraw.Draw(mask)
@@ -280,6 +292,52 @@ jobs:
               out = Image.new('RGBA', (size, size), (0, 0, 0, 0))
               out.paste(square_img, (0, 0), mask)
               return out
+
+          def make_splash(img, width, height, bg_rgba=SPLASH_BG_RGBA):
+              width = max(1, int(width))
+              height = max(1, int(height))
+              canvas = Image.new('RGBA', (width, height), bg_rgba)
+              min_side = min(width, height)
+              tile_size = max(1, int(round(min_side * 0.42)))
+              tile_radius = max(1, int(round(tile_size * 0.22)))
+              logo_inner = max(1, int(round(tile_size * 0.80)))
+              contained = ImageOps.contain(img, (logo_inner, logo_inner), Image.Resampling.LANCZOS)
+
+              tile = Image.new('RGBA', (tile_size, tile_size), (0, 0, 0, 0))
+              tile_draw = ImageDraw.Draw(tile)
+              tile_draw.rounded_rectangle(
+                  (0, 0, tile_size - 1, tile_size - 1),
+                  radius=tile_radius,
+                  fill=(255, 255, 255, 255),
+              )
+              logo_offset = ((tile_size - contained.width) // 2, (tile_size - contained.height) // 2)
+              tile.paste(contained, logo_offset, contained)
+
+              tile_offset = ((width - tile_size) // 2, (height - tile_size) // 2)
+              canvas.paste(tile, tile_offset, tile)
+              return canvas.convert('RGB')
+
+          def make_splash_icon(img, size=432):
+              canvas = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+              # Keep logo inside Android 12+ circular safe zone (~62% diameter) to prevent cropping
+              tile_size = max(1, int(round(size * 0.58)))
+              tile_radius = max(1, int(round(tile_size * 0.22)))
+              logo_inner = max(1, int(round(tile_size * 0.80)))
+              contained = ImageOps.contain(img, (logo_inner, logo_inner), Image.Resampling.LANCZOS)
+
+              tile = Image.new('RGBA', (tile_size, tile_size), (0, 0, 0, 0))
+              tile_draw = ImageDraw.Draw(tile)
+              tile_draw.rounded_rectangle(
+                  (0, 0, tile_size - 1, tile_size - 1),
+                  radius=tile_radius,
+                  fill=(255, 255, 255, 255),
+              )
+              logo_offset = ((tile_size - contained.width) // 2, (tile_size - contained.height) // 2)
+              tile.paste(contained, logo_offset, contained)
+
+              tile_offset = ((size - tile_size) // 2, (size - tile_size) // 2)
+              canvas.paste(tile, tile_offset, tile)
+              return canvas
 
           # Save 512x512 Play Store icon & Capacitor assets
           os.makedirs('assets', exist_ok=True)
@@ -289,7 +347,7 @@ jobs:
 
           res_dir = os.path.join('android', 'app', 'src', 'main', 'res')
           if not os.path.isdir(res_dir):
-              print('::warning::Android res directory not found; skipping mipmap generation.')
+              print('::warning::Android res directory not found; skipping mipmap & splash generation.')
               sys.exit(0)
 
           densities = {
@@ -330,7 +388,140 @@ jobs:
                   with open(adaptive_path, 'w', encoding='utf-8') as f:
                       f.write(content)
 
-          print('Successfully generated all Android mipmap icons (mdpi -> xxxhdpi).')
+          # Replace ALL existing res/drawable*/splash.png (preserving dimensions) & ensure standard buckets
+          standard_splashes = {
+              'drawable': (480, 320),
+              'drawable-port-mdpi': (320, 480),
+              'drawable-port-hdpi': (480, 800),
+              'drawable-port-xhdpi': (720, 1280),
+              'drawable-port-xxhdpi': (960, 1600),
+              'drawable-port-xxxhdpi': (1280, 1920),
+              'drawable-land-mdpi': (480, 320),
+              'drawable-land-hdpi': (800, 480),
+              'drawable-land-xhdpi': (1280, 720),
+              'drawable-land-xxhdpi': (1600, 960),
+              'drawable-land-xxxhdpi': (1920, 1280),
+          }
+
+          replaced_splashes = set()
+          for entry in sorted(os.listdir(res_dir)):
+              if not entry.startswith('drawable'):
+                  continue
+              folder_path = os.path.join(res_dir, entry)
+              if not os.path.isdir(folder_path):
+                  continue
+              splash_path = os.path.join(folder_path, 'splash.png')
+              if os.path.isfile(splash_path):
+                  with Image.open(splash_path) as existing:
+                      w, h = existing.size
+                  out = make_splash(source_img, w, h, SPLASH_BG_RGBA)
+                  out.save(splash_path, 'PNG')
+                  replaced_splashes.add(entry)
+                  print(f'Replaced splash: {splash_path} ({w}x{h}, {os.path.getsize(splash_path)}B)')
+
+          for folder, (w, h) in standard_splashes.items():
+              if folder in replaced_splashes:
+                  continue
+              folder_path = os.path.join(res_dir, folder)
+              os.makedirs(folder_path, exist_ok=True)
+              splash_path = os.path.join(folder_path, 'splash.png')
+              out = make_splash(source_img, w, h, SPLASH_BG_RGBA)
+              out.save(splash_path, 'PNG')
+              replaced_splashes.add(folder)
+              print(f'Generated splash: {splash_path} ({w}x{h}, {os.path.getsize(splash_path)}B)')
+
+          # Android 12+ SplashScreen animated icon (centered inside circular safe zone)
+          nodpi_dir = os.path.join(res_dir, 'drawable-nodpi')
+          os.makedirs(nodpi_dir, exist_ok=True)
+          splash_icon_path = os.path.join(nodpi_dir, 'splash_icon.png')
+          make_splash_icon(source_img, 432).save(splash_icon_path, 'PNG')
+          print(f'Generated Android 12+ splash icon: {splash_icon_path} ({os.path.getsize(splash_icon_path)}B)')
+
+          # Splash background color resource
+          splash_colors_xml = os.path.join(values_dir, 'splash_colors.xml')
+          with open(splash_colors_xml, 'w', encoding='utf-8') as f:
+              f.write(
+                  '<?xml version="1.0" encoding="utf-8"?>\n'
+                  '<resources>\n'
+                  f'    <color name="splash_background_color">{SPLASH_BG_HEX}</color>\n'
+                  '</resources>\n'
+              )
+
+          def upsert_style_item(style_body, name, value):
+              pattern = re.compile(rf'(<item\s+name="{re.escape(name)}"[^>]*>)[\s\S]*?(</item>)')
+              if pattern.search(style_body):
+                  return pattern.sub(rf'\g<1>{value}\g<2>', style_body, count=1)
+              return style_body + f'        <item name="{name}">{value}</item>\n'
+
+          # Update values/styles.xml for AppTheme.NoActionBarLaunch
+          styles_path = os.path.join(values_dir, 'styles.xml')
+          uses_androidx_splash = False
+          parent_theme = 'Theme.AppCompat.Light.NoActionBar'
+          if os.path.isfile(styles_path):
+              with open(styles_path, 'r', encoding='utf-8') as f:
+                  styles_xml = f.read()
+
+              launch_pattern = re.compile(
+                  r'(<style\s+name="AppTheme\.NoActionBarLaunch"[^>]*parent="([^"]*)"[^>]*>)([\s\S]*?)(</style>)'
+              )
+              match = launch_pattern.search(styles_xml)
+              if match:
+                  open_tag, parent_theme, body, close_tag = match.groups()
+                  uses_androidx_splash = 'SplashScreen' in parent_theme or 'windowSplashScreenBackground' in styles_xml
+                  body = upsert_style_item(body, 'android:background', '@drawable/splash')
+                  body = upsert_style_item(body, 'android:statusBarColor', '@color/splash_background_color')
+                  body = upsert_style_item(body, 'android:navigationBarColor', '@color/splash_background_color')
+                  if uses_androidx_splash:
+                      body = upsert_style_item(body, 'windowSplashScreenBackground', '@color/splash_background_color')
+                      body = upsert_style_item(body, 'windowSplashScreenAnimatedIcon', '@drawable/splash_icon')
+                      body = upsert_style_item(body, 'postSplashScreenTheme', '@style/AppTheme.NoActionBar')
+                  styles_xml = launch_pattern.sub(f'{open_tag}\n{body.rstrip()}\n    {close_tag}', styles_xml, count=1)
+              else:
+                  extra_style = (
+                      '\n    <style name="AppTheme.NoActionBarLaunch" parent="Theme.AppCompat.Light.NoActionBar">\n'
+                      '        <item name="android:background">@drawable/splash</item>\n'
+                      '        <item name="android:statusBarColor">@color/splash_background_color</item>\n'
+                      '        <item name="android:navigationBarColor">@color/splash_background_color</item>\n'
+                      '    </style>\n'
+                  )
+                  styles_xml = styles_xml.replace('</resources>', f'{extra_style}</resources>')
+
+              with open(styles_path, 'w', encoding='utf-8') as f:
+                  f.write(styles_xml)
+              print(f'Updated {styles_path} (uses_androidx_splash={uses_androidx_splash}).')
+
+          # Create/update values-v31/styles.xml for Android 12+ native SplashScreen API
+          values_v31_dir = os.path.join(res_dir, 'values-v31')
+          os.makedirs(values_v31_dir, exist_ok=True)
+          styles_v31_path = os.path.join(values_v31_dir, 'styles.xml')
+          v31_parent = parent_theme if uses_androidx_splash else 'Theme.AppCompat.Light.NoActionBar'
+          v31_extra_androidx = ''
+          if uses_androidx_splash:
+              v31_extra_androidx = (
+                  '        <item name="windowSplashScreenBackground">@color/splash_background_color</item>\n'
+                  '        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>\n'
+                  '        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>\n'
+              )
+          styles_v31_xml = (
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<resources>\n'
+              f'    <style name="AppTheme.NoActionBarLaunch" parent="{v31_parent}">\n'
+              '        <item name="android:background">@drawable/splash</item>\n'
+              '        <item name="android:windowBackground">@color/splash_background_color</item>\n'
+              '        <item name="android:windowSplashScreenBackground">@color/splash_background_color</item>\n'
+              '        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>\n'
+              '        <item name="android:windowSplashScreenIconBackgroundColor">@color/splash_background_color</item>\n'
+              '        <item name="android:statusBarColor">@color/splash_background_color</item>\n'
+              '        <item name="android:navigationBarColor">@color/splash_background_color</item>\n'
+              f'{v31_extra_androidx}'
+              '    </style>\n'
+              '</resources>\n'
+          )
+          with open(styles_v31_path, 'w', encoding='utf-8') as f:
+              f.write(styles_v31_xml)
+          print(f'Updated {styles_v31_path} for Android 12+ SplashScreen.')
+
+          print(f'Successfully generated all Android mipmap icons and {len(replaced_splashes)} splash screens.')
           EOF
 
       - name: Update Android App Name, applicationId & Permissions
