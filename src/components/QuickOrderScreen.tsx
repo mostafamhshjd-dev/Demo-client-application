@@ -72,6 +72,7 @@ import {
   saveLocalRecipient,
   searchLocalRecipients,
 } from '../utils/orderStorage';
+import { announceMerchantAlert, VOICE_ALERT_MESSAGES } from '../utils/voiceAlerts';
 import {
   cleanStandalonePhone,
   isPositiveId,
@@ -940,6 +941,25 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
         if (signal?.aborted) return;
 
         setActiveDispatch((prev) => {
+          const prevStatusMap = new Map<string, string>();
+          (prev?.batches || []).forEach((b) => prevStatusMap.set(b.id, b.status));
+          for (const nextBatch of statusRes.batches) {
+            const prevStatus = prevStatusMap.get(nextBatch.id);
+            const isNowAccepted =
+              nextBatch.status === 'assigned' ||
+              nextBatch.statusRaw?.toLowerCase() === 'accepted' ||
+              nextBatch.statusRaw?.toLowerCase() === 'on_the_way' ||
+              nextBatch.statusRaw?.toLowerCase() === 'picked_up';
+            if (prevStatus === 'offering' && isNowAccepted) {
+              announceMerchantAlert({
+                kind: 'accepted',
+                message: VOICE_ALERT_MESSAGES.accepted,
+                dedupeKey: `batch-accepted-${nextBatch.id}`,
+              });
+              break;
+            }
+          }
+
           const nextBatchIds =
             statusRes.batches.length > 0
               ? Array.from(new Set([...ids, ...statusRes.batches.map((b) => b.id)]))

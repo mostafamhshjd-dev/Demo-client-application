@@ -4,6 +4,7 @@ import {
   BatchSummaryInfo,
   BranchMode,
   BranchOption,
+  ClientAppVersionInfo,
   DashboardData,
   DispatchBatchItem,
   DispatchBatchStatusKey,
@@ -91,6 +92,18 @@ export const BUILD_APP_NAME = (
   import.meta.env.VITE_APP_NAME ||
   import.meta.env.VITE_COMPANY_NAME ||
   ''
+).trim();
+
+const rawBuildVersionCode = parseInt(
+  String(import.meta.env.VITE_APP_VERSION_CODE || '').trim(),
+  10
+);
+export const BUILD_APP_VERSION_CODE =
+  Number.isFinite(rawBuildVersionCode) && rawBuildVersionCode > 0 ? rawBuildVersionCode : 0;
+
+export const BUILD_APP_VERSION_NAME = (
+  import.meta.env.VITE_APP_VERSION_NAME ||
+  (BUILD_APP_VERSION_CODE > 0 ? `1.0.${BUILD_APP_VERSION_CODE}` : '1.0.0')
 ).trim();
 
 export const LOCAL_TENANT_LOGO_URL = `${
@@ -302,6 +315,7 @@ export function setStoredTenantBranding(branding: TenantBranding): void {
     isSingleBranch: branding.isSingleBranch ?? existing?.isSingleBranch,
     liveMapEnabled: branding.liveMapEnabled ?? existing?.liveMapEnabled,
     dispatchEnabled: branding.dispatchEnabled ?? existing?.dispatchEnabled,
+    clientAppVersion: branding.clientAppVersion ?? existing?.clientAppVersion,
   };
   try {
     localStorage.setItem(getBrandingStorageKey(cleanSlug), JSON.stringify(merged));
@@ -347,6 +361,7 @@ export function patchStoredTenantModeFlags(
     isSingleBranch: flags.isSingleBranch ?? existing?.isSingleBranch,
     liveMapEnabled: flags.liveMapEnabled ?? existing?.liveMapEnabled,
     dispatchEnabled: flags.dispatchEnabled ?? existing?.dispatchEnabled,
+    clientAppVersion: existing?.clientAppVersion,
   };
   try {
     localStorage.setItem(getBrandingStorageKey(cleanSlug), JSON.stringify(merged));
@@ -1740,13 +1755,76 @@ function extractTenantBrandingFromContainers(
   const logoUrl = sanitizeExternalAssetUrl(rawLogoUrl);
   const apkUrl = sanitizeExternalAssetUrl(rawApkUrl);
 
+  let clientAppVersion: ClientAppVersionInfo | undefined;
+  for (const container of ordered) {
+    const appVersions =
+      container.app_versions && typeof container.app_versions === 'object'
+        ? (container.app_versions as Record<string, unknown>)
+        : container.appVersions && typeof container.appVersions === 'object'
+        ? (container.appVersions as Record<string, unknown>)
+        : undefined;
+    const candidate =
+      (appVersions?.client && typeof appVersions.client === 'object'
+        ? (appVersions.client as Record<string, unknown>)
+        : undefined) ||
+      (container.client_version && typeof container.client_version === 'object'
+        ? (container.client_version as Record<string, unknown>)
+        : undefined) ||
+      (container.latest_client_version && typeof container.latest_client_version === 'object'
+        ? (container.latest_client_version as Record<string, unknown>)
+        : undefined);
+    if (!candidate) continue;
+    const parsedCode = num(
+      candidate.version_code ?? candidate.versionCode ?? candidate.build_number ?? candidate.code,
+      0
+    );
+    if (parsedCode > 0) {
+      const parsedName = str(
+        candidate.version_name ?? candidate.versionName ?? candidate.version,
+        `1.0.${parsedCode}`
+      ).trim();
+      const candidateApk = sanitizeExternalAssetUrl(
+        str(
+          candidate.apk_url ??
+            candidate.apkUrl ??
+            candidate.download_url ??
+            candidate.downloadUrl,
+          ''
+        )
+      );
+      const releaseNotes = str(
+        candidate.release_notes ??
+          candidate.releaseNotes ??
+          candidate.notes ??
+          candidate.changelog ??
+          candidate.message,
+        ''
+      ).trim();
+      const forceUpdate =
+        boolVal(
+          candidate.force_update ??
+            candidate.forceUpdate ??
+            candidate.mandatory ??
+            candidate.is_forced
+        ) === true;
+      clientAppVersion = {
+        versionCode: Math.floor(parsedCode),
+        versionName: parsedName || `1.0.${Math.floor(parsedCode)}`,
+        apkUrl: candidateApk || apkUrl,
+        releaseNotes: releaseNotes || undefined,
+        forceUpdate,
+      };
+      break;
+    }
+  }
+
   const hasModeFlags =
     modeFlags.branchMode !== undefined ||
     modeFlags.isSingleBranch !== undefined ||
     modeFlags.liveMapEnabled !== undefined ||
     modeFlags.dispatchEnabled !== undefined;
 
-  if (!slug || (!name && !logoUrl && !iconUrl && !apkUrl && !hasModeFlags)) {
+  if (!slug || (!name && !logoUrl && !iconUrl && !apkUrl && !hasModeFlags && !clientAppVersion)) {
     return null;
   }
 
@@ -1761,6 +1839,7 @@ function extractTenantBrandingFromContainers(
     currencySymbol,
     supportPhone,
     ...modeFlags,
+    clientAppVersion,
   };
 }
 

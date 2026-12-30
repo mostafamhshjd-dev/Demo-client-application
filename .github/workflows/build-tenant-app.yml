@@ -152,6 +152,10 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${safeVal}\n`);
           };
 
+          const rawRunNumber = parseInt(process.env.GITHUB_RUN_NUMBER || '1', 10);
+          const versionCode = Number.isFinite(rawRunNumber) && rawRunNumber > 0 ? rawRunNumber : 1;
+          const versionName = `1.0.${versionCode}`;
+
           writeOut('tenant_slug', sanitizedSlug);
           writeOut('company_name', companyName || resolvedAppName);
           writeOut('app_name', resolvedAppName);
@@ -159,8 +163,10 @@ jobs:
           writeOut('api_base_url', resolvedApiBase);
           writeOut('branch_mode', resolvedBranchMode);
           writeOut('icon_url', resolvedIconUrl);
+          writeOut('version_code', String(versionCode));
+          writeOut('version_name', versionName);
 
-          console.log(`Configured tenant="${sanitizedSlug}" appName="${resolvedAppName}" appId="${appId}"`);
+          console.log(`Configured tenant="${sanitizedSlug}" appName="${resolvedAppName}" appId="${appId}" version="${versionName}" (${versionCode})`);
           console.log(`API Base URL: ${resolvedApiBase}`);
           if (resolvedBranchMode) console.log(`Branch Mode: ${resolvedBranchMode}`);
           EOF
@@ -248,6 +254,8 @@ jobs:
           VITE_APP_NAME: ${{ steps.whitelabel.outputs.app_name }}
           VITE_COMPANY_NAME: ${{ steps.whitelabel.outputs.company_name }}
           VITE_BRANCH_MODE: ${{ steps.whitelabel.outputs.branch_mode }}
+          VITE_APP_VERSION_CODE: ${{ steps.whitelabel.outputs.version_code }}
+          VITE_APP_VERSION_NAME: ${{ steps.whitelabel.outputs.version_name }}
         run: npm run build
 
       - name: Initialize & Sync Capacitor Android
@@ -524,10 +532,12 @@ jobs:
           print(f'Successfully generated all Android mipmap icons and {len(replaced_splashes)} splash screens.')
           EOF
 
-      - name: Update Android App Name, applicationId & Permissions
+      - name: Update Android App Name, applicationId, Version & Permissions
         env:
           APP_NAME: ${{ steps.whitelabel.outputs.app_name }}
           APP_ID: ${{ steps.whitelabel.outputs.app_id }}
+          VERSION_CODE: ${{ steps.whitelabel.outputs.version_code }}
+          VERSION_NAME: ${{ steps.whitelabel.outputs.version_name }}
         run: |
           node - <<'EOF'
           const fs = require('node:fs');
@@ -535,6 +545,8 @@ jobs:
 
           const appName = (process.env.APP_NAME || '').trim();
           const appId = (process.env.APP_ID || '').trim();
+          const versionCode = Math.max(1, parseInt(process.env.VERSION_CODE || '1', 10) || 1);
+          const versionName = (process.env.VERSION_NAME || `1.0.${versionCode}`).trim();
 
           const escapeXml = (str) =>
             String(str)
@@ -568,7 +580,7 @@ jobs:
             console.log(`Updated strings.xml with app_name="${appName}" and package_name="${appId}".`);
           }
 
-          // 2. Ensure applicationId & dataBinding in android/app/build.gradle(.kts)
+          // 2. Ensure applicationId, versionCode, versionName & dataBinding in android/app/build.gradle(.kts)
           const groovyGradlePath = path.join('android', 'app', 'build.gradle');
           const ktsGradlePath = path.join('android', 'app', 'build.gradle.kts');
           const gradlePath = fs.existsSync(groovyGradlePath) ? groovyGradlePath : (fs.existsSync(ktsGradlePath) ? ktsGradlePath : '');
@@ -576,8 +588,12 @@ jobs:
             let gradle = fs.readFileSync(gradlePath, 'utf8');
             if (gradlePath.endsWith('.kts')) {
               gradle = gradle.replace(/applicationId\s*=\s*"[^"]*"/, `applicationId = "${appId}"`);
+              gradle = gradle.replace(/versionCode\s*=\s*\d+/, `versionCode = ${versionCode}`);
+              gradle = gradle.replace(/versionName\s*=\s*"[^"]*"/, `versionName = "${versionName}"`);
             } else {
               gradle = gradle.replace(/applicationId\s+["'][^"']*["']/, `applicationId "${appId}"`);
+              gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
+              gradle = gradle.replace(/versionName\s+["'][^"']*["']/, `versionName "${versionName}"`);
             }
             if (!gradle.includes('dataBinding')) {
               if (gradlePath.endsWith('.kts')) {
@@ -587,7 +603,7 @@ jobs:
               }
             }
             fs.writeFileSync(gradlePath, gradle, 'utf8');
-            console.log(`Updated ${gradlePath} with applicationId="${appId}".`);
+            console.log(`Updated ${gradlePath} with applicationId="${appId}", versionCode=${versionCode}, versionName="${versionName}".`);
           }
 
           // 3. Ensure required Android permissions in AndroidManifest.xml
@@ -600,6 +616,7 @@ jobs:
               'android.permission.ACCESS_FINE_LOCATION',
               'android.permission.ACCESS_COARSE_LOCATION',
               'android.permission.POST_NOTIFICATIONS',
+              'android.permission.VIBRATE',
             ];
             const missing = permissions.filter((p) => !manifest.includes(`android:name="${p}"`));
             if (missing.length > 0) {
@@ -850,6 +867,8 @@ jobs:
         env:
           BUILD_UPLOAD_TOKEN: ${{ secrets.BUILD_UPLOAD_TOKEN }}
           TENANT_SLUG: ${{ steps.whitelabel.outputs.tenant_slug }}
+          VERSION_CODE: ${{ steps.whitelabel.outputs.version_code }}
+          VERSION_NAME: ${{ steps.whitelabel.outputs.version_name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "$BUILD_UPLOAD_TOKEN" ]; then
@@ -866,6 +885,8 @@ jobs:
             -H "X-Build-Token: ${BUILD_UPLOAD_TOKEN}"
             -F "tenant_slug=${TENANT_SLUG}"
             -F "app_type=client"
+            -F "version_code=${VERSION_CODE}"
+            -F "version_name=${VERSION_NAME}"
             -F "run_url=${RUN_URL}"
           )
 

@@ -245,6 +245,14 @@ export interface InvoiceDetail extends InvoiceSummary {
   }[];
 }
 
+export interface ClientAppVersionInfo {
+  versionCode: number;
+  versionName: string;
+  apkUrl?: string;
+  releaseNotes?: string;
+  forceUpdate?: boolean;
+}
+
 export interface TenantBranding {
   slug: string;
   name: string;
@@ -259,6 +267,7 @@ export interface TenantBranding {
   isSingleBranch?: boolean;
   liveMapEnabled?: boolean;
   dispatchEnabled?: boolean;
+  clientAppVersion?: ClientAppVersionInfo;
 }
 
 export interface MerchantProfile {

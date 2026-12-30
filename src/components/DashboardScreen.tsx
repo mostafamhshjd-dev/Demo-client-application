@@ -19,7 +19,7 @@ import {
   Wallet,
   Zap,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
   BUILD_APP_NAME,
@@ -43,6 +43,7 @@ import {
   formatTimelineDateTime,
 } from '../utils/formatters';
 import { formatTelHref } from '../utils/phone';
+import { announceMerchantAlert, VOICE_ALERT_MESSAGES } from '../utils/voiceAlerts';
 import { ReturnConfirmModal } from './ReturnConfirmModal';
 import { SafeImage } from './SafeImage';
 import { WaybillPrintModal } from './WaybillPrintModal';
@@ -103,10 +104,24 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const activeCurrency =
     data?.currencySymbol || merchant.currencySymbol || getStoredCurrencySymbol();
 
+  const prevPendingReturnIdsRef = useRef<Set<string> | null>(null);
+
   const loadPendingReturns = useCallback(async () => {
     if (!isSingleMap) return;
     try {
       const list = await fetchPendingReturns();
+      const nextIds = new Set(list.map((it) => it.id));
+      if (prevPendingReturnIdsRef.current !== null) {
+        const newlyAdded = list.find((it) => !prevPendingReturnIdsRef.current!.has(it.id));
+        if (newlyAdded) {
+          announceMerchantAlert({
+            kind: 'pending_return',
+            message: VOICE_ALERT_MESSAGES.pending_return,
+            dedupeKey: `pending-return-${newlyAdded.id}`,
+          });
+        }
+      }
+      prevPendingReturnIdsRef.current = nextIds;
       setRemotePendingReturns(list);
     } catch {
       // Keep any pending returns already provided in dashboard payload

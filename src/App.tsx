@@ -1,5 +1,6 @@
 import { CheckCheck } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppUpdateModal } from './components/AppUpdateModal';
 import { CreateOrderScreen } from './components/CreateOrderScreen';
 import { DashboardScreen } from './components/DashboardScreen';
 import { LiveFleetMapScreen } from './components/LiveFleetMapScreen';
@@ -10,11 +11,15 @@ import { RegisterScreen } from './components/RegisterScreen';
 import { Shell } from './components/Shell';
 import { ShipmentsHubScreen } from './components/ShipmentsHubScreen';
 import { WalletAccountScreen } from './components/WalletAccountScreen';
+import { isAndroidNativePlatform } from './hooks/usePWAInstall';
 import {
   ApiError,
+  BUILD_APP_VERSION_CODE,
+  BUILD_APP_VERSION_NAME,
   fetchDashboard,
   fetchProfile,
   fetchTenantBranding,
+  getInstallClientUrl,
   getStoredCurrencySymbol,
   getStoredMerchant,
   getStoredTenantBranding,
@@ -31,6 +36,7 @@ import {
   Shipment,
   TenantBranding,
 } from './types/logistics';
+import { announceMerchantAlert, VOICE_ALERT_MESSAGES } from './utils/voiceAlerts';
 
 const EMPTY_MERCHANT: MerchantProfile = {
   storeName: 'حساب التاجر',
@@ -70,6 +76,20 @@ export default function App() {
   const [selectedShipmentId, setSelectedShipmentId] = useState<string | null>(null);
   const [mapTrackingNumber, setMapTrackingNumber] = useState<string>('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [dismissedUpdateCode, setDismissedUpdateCode] = useState<number | null>(null);
+
+  const lastUpdateCheckRef = useRef<number>(0);
+  const dashboardAlertsInitializedRef = useRef<boolean>(false);
+  const prevDeliveredCountRef = useRef<number>(0);
+  const prevShipmentStatusMapRef = useRef<Map<string, Shipment['statusKey']>>(new Map());
+  const prevPendingReturnIdsRef = useRef<Set<string>>(new Set());
+
+  const resetAlertTracking = useCallback(() => {
+    dashboardAlertsInitializedRef.current = false;
+    prevDeliveredCountRef.current = 0;
+    prevShipmentStatusMapRef.current = new Map();
+    prevPendingReturnIdsRef.current = new Set();
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -110,6 +130,90 @@ export default function App() {
     return () => {
       mounted = false;
       controller.abort();
+    };
+  }, [activeTenantSlug]);
+
+  // Android Native only: re-check branding.php for newer client APK version when returning from background
+  useEffect(() => {
+    if (!isAndroidNativePlatform()) return;
+    const cleanSlug = (activeTenantSlug || '').trim();
+    if (!cleanSlug) return;
+
+    let mounted = true;
+    const checkForUpdateOnResume = () => {
+      const now = Date.now();
+      if (now - lastUpdateCheckRef.current < 15_000) return;
+      lastUpdateCheckRef.current = now;
+      fetchTenantBranding(cleanSlug)
+        .then((fresh) => {
+          if (mounted && fresh) {
+            setTenantBranding(fresh);
+          }
+        })
+        .catch(() => {
+          // ignore transient resume fetch errors
+        });
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkForUpdateOnResume();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', checkForUpdateOnResume);
+
+    let appStateHandle: { remove: () => void } | null = null;
+    try {
+      const capApp = (
+        window as unknown as {
+          Capacitor?: {
+            Plugins?: {
+              App?: {
+                addListener?: (
+                  event: string,
+                  cb: (state: { isActive: boolean }) => void
+                ) => Promise<{ remove: () => void }> | { remove: () => void };
+              };
+            };
+          };
+        }
+      ).Capacitor?.Plugins?.App;
+
+      if (typeof capApp?.addListener === 'function') {
+        const maybePromise = capApp.addListener('appStateChange', (state) => {
+          if (state?.isActive) {
+            checkForUpdateOnResume();
+          }
+        });
+        if (maybePromise && typeof (maybePromise as Promise<{ remove: () => void }>).then === 'function') {
+          (maybePromise as Promise<{ remove: () => void }>)
+            .then((handle) => {
+              if (mounted) {
+                appStateHandle = handle;
+              } else {
+                handle?.remove?.();
+              }
+            })
+            .catch(() => {});
+        } else {
+          appStateHandle = maybePromise as { remove: () => void };
+        }
+      }
+    } catch {
+      // Capacitor App plugin not installed; visibilitychange/focus handles resume
+    }
+
+    return () => {
+      mounted = false;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', checkForUpdateOnResume);
+      try {
+        appStateHandle?.remove?.();
+      } catch {
+        // ignore listener cleanup errors
+      }
     };
   }, [activeTenantSlug]);
 
@@ -203,6 +307,7 @@ export default function App() {
   // Global 401 Unauthorized redirect handler
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      resetAlertTracking();
       setDashboardData(null);
       setSelectedShipment(null);
       setSelectedShipmentId(null);
@@ -211,7 +316,7 @@ export default function App() {
       showToast('انتهت صلاحية الجلسة، يرجى تسجيل الدخول مرة أخرى');
     });
     return () => setUnauthorizedHandler(null);
-  }, [showToast]);
+  }, [showToast, resetAlertTracking]);
 
   const loadDashboardAndProfile = useCallback(async () => {
     if (!getStoredToken()) return;
@@ -219,27 +324,87 @@ export default function App() {
     setDashboardError(null);
     try {
       const [dashRes, profRes] = await Promise.allSettled([fetchDashboard(), fetchProfile()]);
-      if (dashRes.status === 'fulfilled') {
-        setDashboardData(dashRes.value);
-      } else {
-        const err = dashRes.reason;
-        setDashboardError(err instanceof ApiError ? err.message : 'تعذر تحميل بيانات لوحة التحكم');
-      }
+      let resolvedBranchMode = merchant.branchMode ?? tenantBranding?.branchMode;
+
       if (profRes.status === 'fulfilled') {
         setMerchant(profRes.value);
+        resolvedBranchMode = profRes.value.branchMode ?? resolvedBranchMode;
         const resolvedSlug = profRes.value.tenantSlug || getStoredTenantSlug();
         if (resolvedSlug) {
           setActiveTenantSlug((prev) => (prev === resolvedSlug ? prev : resolvedSlug));
           const updatedBranding = getStoredTenantBranding(resolvedSlug);
           if (updatedBranding) {
             setTenantBranding(updatedBranding);
+            resolvedBranchMode = profRes.value.branchMode ?? updatedBranding.branchMode;
           }
         }
+      }
+
+      if (dashRes.status === 'fulfilled') {
+        const nextDash = dashRes.value;
+        setDashboardData(nextDash);
+
+        const nextStatusMap = new Map<string, Shipment['statusKey']>();
+        nextDash.recentShipments.forEach((s) => {
+          nextStatusMap.set(s.id, s.statusKey);
+        });
+        const nextPendingIds = new Set<string>(
+          (nextDash.pendingReturns || []).map((r) => r.id)
+        );
+
+        if (!dashboardAlertsInitializedRef.current) {
+          dashboardAlertsInitializedRef.current = true;
+        } else {
+          const deliveredIncreased = nextDash.stats.delivered > prevDeliveredCountRef.current;
+          const newlyDelivered = nextDash.recentShipments.find((s) => {
+            const prevStatus = prevShipmentStatusMapRef.current.get(s.id);
+            return prevStatus !== undefined && prevStatus !== 'delivered' && s.statusKey === 'delivered';
+          });
+          const newlyPickedUp = nextDash.recentShipments.find((s) => {
+            const prevStatus = prevShipmentStatusMapRef.current.get(s.id);
+            return prevStatus === 'warehouse' && s.statusKey === 'in_transit';
+          });
+          const newlyPendingReturn =
+            resolvedBranchMode === 'single_map'
+              ? (nextDash.pendingReturns || []).find(
+                  (r) => !prevPendingReturnIdsRef.current.has(r.id)
+                )
+              : undefined;
+
+          if (newlyPendingReturn) {
+            announceMerchantAlert({
+              kind: 'pending_return',
+              message: VOICE_ALERT_MESSAGES.pending_return,
+              dedupeKey: `pending-return-${newlyPendingReturn.id}`,
+            });
+          } else if (newlyDelivered || deliveredIncreased) {
+            announceMerchantAlert({
+              kind: 'delivered',
+              message: VOICE_ALERT_MESSAGES.delivered,
+              dedupeKey: newlyDelivered
+                ? `shipment-delivered-${newlyDelivered.id}`
+                : `delivered-count-${nextDash.stats.delivered}`,
+            });
+          } else if (newlyPickedUp) {
+            announceMerchantAlert({
+              kind: 'accepted',
+              message: VOICE_ALERT_MESSAGES.accepted,
+              dedupeKey: `shipment-accepted-${newlyPickedUp.id}`,
+            });
+          }
+        }
+
+        prevDeliveredCountRef.current = nextDash.stats.delivered;
+        prevShipmentStatusMapRef.current = nextStatusMap;
+        prevPendingReturnIdsRef.current = nextPendingIds;
+      } else {
+        const err = dashRes.reason;
+        setDashboardError(err instanceof ApiError ? err.message : 'تعذر تحميل بيانات لوحة التحكم');
       }
     } finally {
       setDashboardLoading(false);
     }
-  }, []);
+  }, [merchant.branchMode, tenantBranding?.branchMode]);
 
   const isAuthenticatedView =
     activeRoute !== 'merchant-login' && activeRoute !== 'merchant-register';
@@ -321,13 +486,39 @@ export default function App() {
   }, []);
 
   const handleWalletLogout = useCallback(() => {
+    resetAlertTracking();
     setDashboardData(null);
     setSelectedShipment(null);
     setSelectedShipmentId(null);
     setMerchant(EMPTY_MERCHANT);
     showToast('تم تسجيل الخروج من الجلسة بأمان');
     setActiveRoute('merchant-login');
-  }, [showToast]);
+  }, [showToast, resetAlertTracking]);
+
+  const serverAppVersion = tenantBranding?.clientAppVersion;
+  const shouldShowUpdateModal = Boolean(
+    isAndroidNativePlatform() &&
+      BUILD_APP_VERSION_CODE > 0 &&
+      serverAppVersion &&
+      serverAppVersion.versionCode > BUILD_APP_VERSION_CODE &&
+      (serverAppVersion.forceUpdate === true ||
+        dismissedUpdateCode !== serverAppVersion.versionCode)
+  );
+
+  const updateModalNode =
+    shouldShowUpdateModal && serverAppVersion ? (
+      <AppUpdateModal
+        update={serverAppVersion}
+        currentVersionName={BUILD_APP_VERSION_NAME}
+        currentVersionCode={BUILD_APP_VERSION_CODE}
+        fallbackApkUrl={tenantBranding?.apkUrl || getInstallClientUrl(activeTenantSlug)}
+        onDismiss={() => {
+          if (serverAppVersion.forceUpdate !== true) {
+            setDismissedUpdateCode(serverAppVersion.versionCode);
+          }
+        }}
+      />
+    ) : null;
 
   if (activeRoute === 'merchant-login') {
     return (
@@ -361,6 +552,7 @@ export default function App() {
             <span>{toastMessage}</span>
           </div>
         )}
+        {updateModalNode}
       </>
     );
   }
@@ -384,6 +576,7 @@ export default function App() {
             <span>{toastMessage}</span>
           </div>
         )}
+        {updateModalNode}
       </>
     );
   }
@@ -418,11 +611,13 @@ export default function App() {
             <span>{toastMessage}</span>
           </div>
         )}
+        {updateModalNode}
       </>
     );
   }
 
   return (
+    <>
     <Shell
       activeRoute={activeRoute}
       onNavigate={navigateTo}
@@ -535,5 +730,7 @@ export default function App() {
         />
       )}
     </Shell>
+    {updateModalNode}
+    </>
   );
 }

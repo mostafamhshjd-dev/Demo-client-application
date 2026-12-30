@@ -56,6 +56,15 @@ export function isNativeCapacitorPlatform(): boolean {
   return false;
 }
 
+export function isAndroidNativePlatform(): boolean {
+  if (!isNativeCapacitorPlatform()) return false;
+  try {
+    return Capacitor.getPlatform() === 'android';
+  } catch {
+    return typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent || '');
+  }
+}
+
 export function isRunningAsApp(): boolean {
   if (typeof window === 'undefined') return false;
   if (isNativeCapacitorPlatform()) return true;

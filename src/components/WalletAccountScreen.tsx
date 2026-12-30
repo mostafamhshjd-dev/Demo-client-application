@@ -8,6 +8,7 @@ import {
   FileText,
   LogOut,
   Moon,
+  Play,
   PlusCircle,
   Receipt,
   ReceiptText,
@@ -15,6 +16,8 @@ import {
   Server,
   Sun,
   Truck,
+  Volume2,
+  VolumeX,
   Wallet,
   Warehouse,
   X,
@@ -40,6 +43,12 @@ import {
   RouteId,
   TenantBranding,
 } from '../types/logistics';
+import {
+  announceMerchantAlert,
+  isVoiceAlertsEnabled,
+  setVoiceAlertsEnabled,
+  VOICE_ALERT_MESSAGES,
+} from '../utils/voiceAlerts';
 import { AnimatedAvatar } from './AnimatedAvatar';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { PWAInstallRow } from './PWAComponents';
@@ -78,6 +87,7 @@ export const WalletAccountScreen: React.FC<WalletAccountScreenProps> = ({
 
   const [showAllTx, setShowAllTx] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [voiceAlertsOn, setVoiceAlertsOn] = useState<boolean>(() => isVoiceAlertsEnabled());
 
   // Invoice Details Modal
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceDetail | null>(null);
@@ -555,6 +565,71 @@ export const WalletAccountScreen: React.FC<WalletAccountScreenProps> = ({
                 >
                   <div className="w-5 h-5 rounded-full bg-primary shadow-sm transition-transform" />
                 </button>
+              </div>
+
+              {/* Voice Alerts & Arabic TTS Toggle + Quick Test */}
+              <div className="w-full p-3.5 flex flex-wrap items-center justify-between gap-3 text-right bg-surface-container border-t border-outline-variant/10">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div
+                    className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                      voiceAlertsOn
+                        ? 'bg-secondary/15 text-secondary'
+                        : 'bg-surface-container-highest text-on-surface-variant'
+                    }`}
+                  >
+                    {voiceAlertsOn ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-xs font-bold text-on-surface">
+                      التنبيهات الصوتية والنطق العربي
+                    </span>
+                    <span className="text-[11px] text-on-surface-variant">
+                      {voiceAlertsOn
+                        ? 'مفعل · نغمة عالية + اهتزاز + قراءة عربية'
+                        : 'مكتوم · لن تصدر نغمات أو رسائل صوتية'}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      announceMerchantAlert({
+                        kind: 'test',
+                        message: VOICE_ALERT_MESSAGES.test,
+                        force: true,
+                      });
+                      onShowToast('جاري اختبار نغمة التنبيه والنطق العربي...');
+                    }}
+                    className="h-8 px-2.5 rounded-lg bg-secondary/15 hover:bg-secondary/25 text-secondary text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>اختبار</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={voiceAlertsOn}
+                    aria-label="تفعيل أو كتم التنبيهات الصوتية"
+                    onClick={() => {
+                      const next = !voiceAlertsOn;
+                      setVoiceAlertsOn(next);
+                      setVoiceAlertsEnabled(next);
+                      onShowToast(
+                        next
+                          ? 'تم تفعيل التنبيهات الصوتية والنطق العربي'
+                          : 'تم كتم التنبيهات الصوتية'
+                      );
+                    }}
+                    className={`w-12 h-6 rounded-full p-0.5 flex items-center transition-colors ${
+                      voiceAlertsOn
+                        ? 'bg-secondary justify-start'
+                        : 'bg-surface-container-highest justify-end'
+                    }`}
+                  >
+                    <div className="w-5 h-5 rounded-full bg-white shadow-sm transition-transform" />
+                  </button>
+                </div>
               </div>
             </div>
           </section>
