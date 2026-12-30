@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { useEffect, useState } from 'react';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -36,8 +37,28 @@ export function detectIOSSafari(): boolean {
   return /Safari/i.test(ua) && !isOtherBrowser && !isInApp;
 }
 
+export function isNativeCapacitorPlatform(): boolean {
+  try {
+    if (Capacitor.isNativePlatform()) {
+      return true;
+    }
+  } catch {
+    // ignore if native bridge unavailable
+  }
+  if (typeof window !== 'undefined') {
+    const cap = (
+      window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }
+    ).Capacitor;
+    if (cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isRunningAsApp(): boolean {
   if (typeof window === 'undefined') return false;
+  if (isNativeCapacitorPlatform()) return true;
   const standaloneMedia =
     window.matchMedia('(display-mode: standalone)').matches ||
     window.matchMedia('(display-mode: minimal-ui)').matches ||
@@ -54,19 +75,28 @@ export function isRunningAsApp(): boolean {
   return standaloneMedia || iosStandalone || androidTwa || explicitAppParam;
 }
 
+function isStandaloneMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    isNativeCapacitorPlatform() ||
+    window.matchMedia('(display-mode: standalone)').matches ||
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true
+  );
+}
+
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
+  const [isNative, setIsNative] = useState<boolean>(() => isNativeCapacitorPlatform());
+  const [isInstalled, setIsInstalled] = useState<boolean>(() => isStandaloneMode());
   const [platform, setPlatform] = useState<DevicePlatform>('desktop');
   const [isInAppBrowser, setIsInAppBrowser] = useState(false);
   const [isIOSSafari, setIsIOSSafari] = useState(false);
 
   useEffect(() => {
-    const standalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    setIsInstalled(standalone);
+    const native = isNativeCapacitorPlatform();
+    setIsNative(native);
+    setIsInstalled(isStandaloneMode());
     setPlatform(detectDevicePlatform());
     setIsInAppBrowser(detectInAppBrowser());
     setIsIOSSafari(detectIOSSafari());
@@ -105,6 +135,7 @@ export function usePWAInstall() {
   return {
     isInstallable: !!deferredPrompt,
     isInstalled,
+    isNative,
     isIOS: platform === 'ios',
     isAndroid: platform === 'android',
     platform,

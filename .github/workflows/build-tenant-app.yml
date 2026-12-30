@@ -156,24 +156,7 @@ jobs:
           if (resolvedBranchMode) console.log(`Branch Mode: ${resolvedBranchMode}`);
           EOF
 
-      - name: Build Web Bundle (Vite)
-        env:
-          VITE_BASE_PATH: './'
-          VITE_API_BASE_URL: ${{ steps.whitelabel.outputs.api_base_url }}
-          VITE_DEFAULT_TENANT_SLUG: ${{ steps.whitelabel.outputs.tenant_slug }}
-          VITE_TENANT_SLUG: ${{ steps.whitelabel.outputs.tenant_slug }}
-          VITE_APP_NAME: ${{ steps.whitelabel.outputs.app_name }}
-          VITE_BRANCH_MODE: ${{ steps.whitelabel.outputs.branch_mode }}
-        run: npm run build
-
-      - name: Initialize & Sync Capacitor Android
-        run: |
-          if [ ! -d android ]; then
-            npx cap add android
-          fi
-          npx cap sync android
-
-      - name: Download Icon & Generate Android Mipmap Icons
+      - name: Download Tenant Logo into public/tenant-logo.png
         env:
           ICON_512_URL: ${{ github.event.inputs.icon_512_url }}
           LOGO_URL: ${{ github.event.inputs.logo_url }}
@@ -229,10 +212,56 @@ jobs:
               if candidates:
                   print('::error::Failed to download tenant icon from all provided URLs (refusing to fall back to default WebStack logo).')
                   sys.exit(1)
-              print('::warning::No icon_512_url or logo_url provided; keeping Capacitor default icon.')
+              print('::warning::No icon_512_url or logo_url provided; skipping public/tenant-logo.png.')
               sys.exit(0)
 
-          print(f'Generating Android launcher & Play Store icons from: {used_source}')
+          os.makedirs('assets', exist_ok=True)
+          os.makedirs('public', exist_ok=True)
+          source_img.save('assets/tenant-source-icon.png', 'PNG')
+
+          inner = max(1, int(round(512 * 0.96)))
+          contained = ImageOps.contain(source_img, (inner, inner), Image.Resampling.LANCZOS)
+          logo_canvas = Image.new('RGBA', (512, 512), (255, 255, 255, 0))
+          offset = ((512 - contained.width) // 2, (512 - contained.height) // 2)
+          logo_canvas.paste(contained, offset, contained)
+          logo_canvas.save('public/tenant-logo.png', 'PNG')
+
+          print(f'Saved bundled tenant logo to public/tenant-logo.png from: {used_source}')
+          EOF
+
+      - name: Build Web Bundle (Vite)
+        env:
+          VITE_BASE_PATH: './'
+          VITE_API_BASE_URL: ${{ steps.whitelabel.outputs.api_base_url }}
+          VITE_TENANT_CODE: ${{ steps.whitelabel.outputs.tenant_slug }}
+          VITE_DEFAULT_TENANT_SLUG: ${{ steps.whitelabel.outputs.tenant_slug }}
+          VITE_TENANT_SLUG: ${{ steps.whitelabel.outputs.tenant_slug }}
+          VITE_APP_NAME: ${{ steps.whitelabel.outputs.app_name }}
+          VITE_COMPANY_NAME: ${{ steps.whitelabel.outputs.company_name }}
+          VITE_BRANCH_MODE: ${{ steps.whitelabel.outputs.branch_mode }}
+        run: npm run build
+
+      - name: Initialize & Sync Capacitor Android
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Generate Android Mipmap Icons
+        run: |
+          python3 - <<'EOF'
+          import os
+          import sys
+          from PIL import Image, ImageOps
+
+          source_path = os.path.join('assets', 'tenant-source-icon.png')
+          if not os.path.isfile(source_path):
+              print('::warning::assets/tenant-source-icon.png not found; keeping Capacitor default icon.')
+              sys.exit(0)
+
+          source_img = Image.open(source_path).convert('RGBA')
+          print(f'Generating Android launcher & Play Store icons from: {source_path}')
 
           def make_square(img, size, pad_ratio=1.0, bg_rgba=(255, 255, 255, 255)):
               inner = max(1, int(round(size * pad_ratio)))

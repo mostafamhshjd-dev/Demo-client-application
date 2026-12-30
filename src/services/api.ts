@@ -78,9 +78,26 @@ export const PRINT_SHIPMENT_BASE_URL =
     ? `${API_ORIGIN}/client/print_shipments.php`
     : '/client/print_shipments.php';
 
-export const DEFAULT_TENANT_SLUG = (
-  import.meta.env.VITE_DEFAULT_TENANT_SLUG || ''
+export const BUILD_TENANT_CODE = (
+  import.meta.env.VITE_TENANT_CODE ||
+  import.meta.env.VITE_TENANT_SLUG ||
+  import.meta.env.VITE_DEFAULT_TENANT_SLUG ||
+  ''
 ).trim();
+
+export const DEFAULT_TENANT_SLUG = BUILD_TENANT_CODE;
+
+export const BUILD_APP_NAME = (
+  import.meta.env.VITE_APP_NAME ||
+  import.meta.env.VITE_COMPANY_NAME ||
+  ''
+).trim();
+
+export const LOCAL_TENANT_LOGO_URL = `${
+  (import.meta.env.BASE_URL || './').endsWith('/')
+    ? import.meta.env.BASE_URL || './'
+    : `${import.meta.env.BASE_URL}/`
+}tenant-logo.png`;
 
 const TOKEN_KEY = 'webstack_client_token';
 const MERCHANT_KEY = 'webstack_client_merchant';
@@ -381,7 +398,11 @@ export class ApiError extends Error {
   }
 }
 
-function buildGetUrl(path: string, params?: Record<string, string | number | undefined | null>): string {
+function buildGetUrl(
+  path: string,
+  params?: Record<string, string | number | undefined | null>,
+  tenantSlug?: string
+): string {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   const fullPath = `${API_BASE_URL}${cleanPath}`;
   const isAbsolute = /^https?:\/\//i.test(fullPath);
@@ -396,7 +417,24 @@ function buildGetUrl(path: string, params?: Record<string, string | number | und
       }
     });
   }
+  if (tenantSlug && !url.searchParams.get('c')) {
+    url.searchParams.set('c', tenantSlug);
+  }
   url.searchParams.set('t', String(Date.now()));
+  return isAbsolute ? url.toString() : `${url.pathname}${url.search}`;
+}
+
+function buildPostUrl(path: string, tenantSlug?: string): string {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const fullPath = `${API_BASE_URL}${cleanPath}`;
+  if (!tenantSlug) return fullPath;
+  const isAbsolute = /^https?:\/\//i.test(fullPath);
+  const origin =
+    typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+  const url = isAbsolute ? new URL(fullPath) : new URL(fullPath, origin);
+  if (!url.searchParams.get('c')) {
+    url.searchParams.set('c', tenantSlug);
+  }
   return isAbsolute ? url.toString() : `${url.pathname}${url.search}`;
 }
 
@@ -412,7 +450,9 @@ async function apiRequest<T = Record<string, unknown>>(
 ): Promise<T> {
   const { method = 'GET', params, body, skipAuth = false, signal } = options;
   const token = getStoredToken();
-  const tenantSlug = getStoredTenantSlug();
+  const explicitTenantParam =
+    typeof params?.c === 'string' && params.c.trim() ? params.c.trim() : '';
+  const tenantSlug = explicitTenantParam || getStoredTenantSlug() || BUILD_TENANT_CODE;
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -423,6 +463,7 @@ async function apiRequest<T = Record<string, unknown>>(
   }
 
   if (tenantSlug) {
+    headers['X-Tenant-Code'] = tenantSlug;
     headers['X-Tenant-Slug'] = tenantSlug;
   }
 
@@ -433,8 +474,8 @@ async function apiRequest<T = Record<string, unknown>>(
 
   const url =
     method === 'GET'
-      ? buildGetUrl(path, params)
-      : `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+      ? buildGetUrl(path, params, tenantSlug)
+      : buildPostUrl(path, tenantSlug);
 
   let response: Response;
   try {
@@ -442,7 +483,7 @@ async function apiRequest<T = Record<string, unknown>>(
       method,
       headers,
       body: method === 'POST' && body ? JSON.stringify(body) : undefined,
-      credentials: 'include',
+      credentials: 'omit',
       cache: 'no-store',
       signal,
     });

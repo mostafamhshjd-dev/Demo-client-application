@@ -20,8 +20,10 @@ import React, { useState } from 'react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   ApiError,
+  BUILD_APP_NAME,
   getInstallClientUrl,
   getStoredTenantSlug,
+  LOCAL_TENANT_LOGO_URL,
   loginMerchant,
 } from '../services/api';
 import { MerchantProfile, TenantBranding } from '../types/logistics';
@@ -44,7 +46,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   onGoToRegister,
   onShowToast,
 }) => {
-  const { isInstalled } = usePWAInstall();
+  const { isInstalled, isNative } = usePWAInstall();
   const activeTenantSlug = (tenantSlug || branding?.slug || getStoredTenantSlug() || '').trim();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -52,8 +54,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const hasBrandName = Boolean(branding?.name?.trim());
-  const displayBrandName = branding?.name?.trim() || (activeTenantSlug ? '' : 'بوابة التاجر اللوجستية');
+  const hasBrandName = Boolean(branding?.name?.trim() || BUILD_APP_NAME);
+  const displayBrandName =
+    branding?.name?.trim() || BUILD_APP_NAME || (activeTenantSlug ? '' : 'بوابة التاجر اللوجستية');
+  const brandLogoSrc = branding?.logoUrl || LOCAL_TENANT_LOGO_URL;
+  const hideDownloadButton = isNative || isInstalled;
 
   const isPendingError =
     !!errorMsg &&
@@ -98,7 +103,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-surface text-on-surface flex flex-col justify-center px-4 py-8">
+    <div className="min-h-screen bg-surface text-on-surface flex flex-col justify-center px-4 pt-[calc(env(safe-area-inset-top,0px)+1.5rem)] pb-[calc(env(safe-area-inset-bottom,0px)+2rem)]">
       <div className="w-full max-w-md mx-auto flex flex-col text-right">
         {/* Status Bar */}
         <div className="flex items-center justify-between py-2 mb-4 text-xs">
@@ -113,18 +118,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         <div className="flex flex-col items-center text-center mb-6">
           <div className="relative mb-3">
             <div className="w-20 h-20 rounded-2xl bg-white p-2 shadow-xl flex items-center justify-center relative overflow-hidden">
-              {activeTenantSlug && brandingLoading && !branding?.logoUrl ? (
-                <div className="w-14 h-14 rounded-xl bg-slate-200 animate-pulse" />
-              ) : branding?.logoUrl ? (
-                <SafeImage
-                  src={branding.logoUrl}
-                  alt={displayBrandName || 'شعار الشركة'}
-                  className="w-16 h-16 object-contain relative z-10"
-                  fallbackIcon="local_shipping"
-                />
-              ) : (
-                <Truck className="w-9 h-9 text-slate-400" />
-              )}
+              <SafeImage
+                src={brandLogoSrc}
+                fallbackSrc={LOCAL_TENANT_LOGO_URL}
+                alt={displayBrandName || 'شعار الشركة'}
+                className="w-16 h-16 object-contain relative z-10"
+                fallbackIcon="local_shipping"
+              />
             </div>
             <div className="absolute -bottom-1 -left-1 bg-primary text-on-primary rounded-full p-1.5 shadow-md flex items-center justify-center">
               <Truck className="w-3.5 h-3.5" />
@@ -288,7 +288,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </div>
         </div>
 
-        {!isInstalled && (
+        {!hideDownloadButton && (
           <a
             href={getInstallClientUrl(activeTenantSlug)}
             className="mt-3 w-full py-2.5 px-4 rounded-xl bg-surface-container border border-outline-variant/25 hover:bg-surface-container-high text-secondary text-xs font-bold flex items-center justify-center gap-2 transition-colors"

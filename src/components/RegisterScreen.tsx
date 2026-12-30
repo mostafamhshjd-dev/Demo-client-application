@@ -30,8 +30,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSolarMapTheme } from '../hooks/useSolarMapTheme';
 import {
   ApiError,
+  BUILD_APP_NAME,
   fetchRegistrationMeta,
   getStoredTenantSlug,
+  LOCAL_TENANT_LOGO_URL,
   registerMerchant,
 } from '../services/api';
 import {
@@ -119,8 +121,10 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
 }) => {
   // Silent company code & scoped metadata from server
   const activeTenantSlug = (tenantSlug || branding?.slug || getStoredTenantSlug() || '').trim();
-  const hasBrandName = Boolean(branding?.name?.trim());
-  const displayBrandName = branding?.name?.trim() || (activeTenantSlug ? '' : 'بوابة التاجر');
+  const hasBrandName = Boolean(branding?.name?.trim() || BUILD_APP_NAME);
+  const displayBrandName =
+    branding?.name?.trim() || BUILD_APP_NAME || (activeTenantSlug ? '' : 'بوابة التاجر');
+  const brandLogoSrc = branding?.logoUrl || LOCAL_TENANT_LOGO_URL;
   const [governorates, setGovernorates] = useState<GovernorateOption[]>([]);
   const [areas, setAreas] = useState<AreaOption[]>([]);
   const [branches, setBranches] = useState<BranchOption[]>([]);
@@ -667,20 +671,13 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
           </button>
 
           <div className="flex items-center gap-2.5 bg-surface-container px-3.5 py-1.5 rounded-xl shadow-sm">
-            {activeTenantSlug && brandingLoading && !branding?.logoUrl ? (
-              <div className="w-6 h-6 rounded-md bg-surface-container-high animate-pulse shrink-0" />
-            ) : branding?.logoUrl ? (
-              <SafeImage
-                src={branding.logoUrl}
-                alt={displayBrandName || 'شعار الشركة'}
-                className="w-6 h-6 rounded-md object-contain bg-white p-0.5"
-                fallbackIcon="local_shipping"
-              />
-            ) : (
-              <div className="w-6 h-6 rounded-md bg-surface-container-high flex items-center justify-center text-secondary shrink-0">
-                <Store className="w-3.5 h-3.5" />
-              </div>
-            )}
+            <SafeImage
+              src={brandLogoSrc}
+              fallbackSrc={LOCAL_TENANT_LOGO_URL}
+              alt={displayBrandName || 'شعار الشركة'}
+              className="w-6 h-6 rounded-md object-contain bg-white p-0.5"
+              fallbackIcon="local_shipping"
+            />
             {hasBrandName ? (
               <span className="text-xs font-bold text-on-surface">
                 {displayBrandName}

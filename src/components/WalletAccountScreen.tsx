@@ -66,7 +66,7 @@ export const WalletAccountScreen: React.FC<WalletAccountScreenProps> = ({
   onLogout,
   onShowToast,
 }) => {
-  const { isInstalled } = usePWAInstall();
+  const { isInstalled, isNative } = usePWAInstall();
   const activeSlug = (merchant.tenantSlug || getStoredTenantSlug()).trim();
   const activeBranding = branding ?? getStoredTenantBranding(activeSlug);
   const brandName = activeBranding?.name || merchant.companyName || 'بوابة التاجر';
@@ -507,8 +507,8 @@ export const WalletAccountScreen: React.FC<WalletAccountScreenProps> = ({
               {/* PWA Install Row */}
               <PWAInstallRow appName={brandName} />
 
-              {/* Mobile APK & iOS Download Page Link (visible in browser) */}
-              {!isInstalled && (
+              {/* Mobile APK & iOS Download Page Link (visible in browser only) */}
+              {!isNative && !isInstalled && (
                 <a
                   href={getInstallClientUrl(activeSlug)}
                   className="w-full p-3.5 flex items-center justify-between text-right hover:bg-surface-container-high transition-colors"

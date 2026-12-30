@@ -3,7 +3,6 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
-  BadgeCheck,
   Banknote,
   CheckCircle2,
   ChevronLeft,
@@ -23,9 +22,11 @@ import {
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ApiError,
+  BUILD_APP_NAME,
   confirmReturnReceipt,
   fetchPendingReturns,
   getStoredCurrencySymbol,
+  LOCAL_TENANT_LOGO_URL,
 } from '../services/api';
 import {
   BranchMode,
@@ -43,6 +44,7 @@ import {
 } from '../utils/formatters';
 import { formatTelHref } from '../utils/phone';
 import { ReturnConfirmModal } from './ReturnConfirmModal';
+import { SafeImage } from './SafeImage';
 import { WaybillPrintModal } from './WaybillPrintModal';
 
 interface DashboardScreenProps {
@@ -193,8 +195,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 )}
               </div>
             </div>
-            <div className="w-11 h-11 rounded-lg bg-surface-container-high flex items-center justify-center text-primary shadow-sm shrink-0">
-              <BadgeCheck className="w-6 h-6" />
+            <div className="w-12 h-12 rounded-xl bg-white p-1.5 flex items-center justify-center shadow-sm shrink-0 overflow-hidden ring-1 ring-secondary/30">
+              <SafeImage
+                src={branding?.logoUrl || merchant.companyLogoUrl || LOCAL_TENANT_LOGO_URL}
+                fallbackSrc={LOCAL_TENANT_LOGO_URL}
+                alt={branding?.name?.trim() || merchant.companyName?.trim() || BUILD_APP_NAME || 'شعار الشركة'}
+                className="w-full h-full object-contain"
+                fallbackIcon="local_shipping"
+              />
             </div>
           </div>
 

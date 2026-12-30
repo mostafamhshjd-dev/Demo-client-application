@@ -11,7 +11,11 @@ import {
   Zap,
 } from 'lucide-react';
 import React from 'react';
-import { getStoredCurrencySymbol } from '../services/api';
+import {
+  BUILD_APP_NAME,
+  getStoredCurrencySymbol,
+  LOCAL_TENANT_LOGO_URL,
+} from '../services/api';
 import { MerchantProfile, RouteId, TenantBranding } from '../types/logistics';
 import { AnimatedAvatar } from './AnimatedAvatar';
 import { OfflineIndicator } from './PWAComponents';
@@ -57,9 +61,13 @@ export const Shell: React.FC<ShellProps> = ({
   children,
 }) => {
   const activeCurrency = merchant?.currencySymbol || getStoredCurrencySymbol();
-  const hasBrandName = Boolean(branding?.name?.trim() || merchant?.companyName?.trim());
-  const brandName = branding?.name?.trim() || merchant?.companyName?.trim() || '';
-  const brandLogo = branding?.logoUrl || merchant?.companyLogoUrl || '';
+  const hasBrandName = Boolean(
+    branding?.name?.trim() || merchant?.companyName?.trim() || BUILD_APP_NAME
+  );
+  const brandName =
+    branding?.name?.trim() || merchant?.companyName?.trim() || BUILD_APP_NAME || '';
+  const brandLogo =
+    branding?.logoUrl || merchant?.companyLogoUrl || LOCAL_TENANT_LOGO_URL;
   const visibleNavItems = NAV_ITEMS
     .filter((item) => liveMapEnabled || item.id !== 'live-fleet-map')
     .map((item) =>
@@ -77,16 +85,13 @@ export const Shell: React.FC<ShellProps> = ({
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:right-0 bg-surface-container-low border-l border-outline-variant/20 z-40">
         <div className="p-5 flex items-center gap-3 border-b border-outline-variant/15">
           <div className="relative shrink-0 w-10 h-10 rounded-xl bg-white p-1.5 flex items-center justify-center ring-1 ring-secondary/40">
-            {brandingLoading && !brandLogo ? (
-              <div className="w-full h-full rounded-lg bg-surface-container-high animate-pulse" />
-            ) : (
-              <SafeImage
-                src={brandLogo}
-                alt={brandName || 'شعار الشركة'}
-                className="w-full h-full object-contain"
-                fallbackIcon="local_shipping"
-              />
-            )}
+            <SafeImage
+              src={brandLogo}
+              fallbackSrc={LOCAL_TENANT_LOGO_URL}
+              alt={brandName || 'شعار الشركة'}
+              className="w-full h-full object-contain"
+              fallbackIcon="local_shipping"
+            />
             <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-secondary rounded-full ring-2 ring-surface-container-low" />
           </div>
           <div className="flex flex-col text-right min-w-0 flex-1">
@@ -178,16 +183,13 @@ export const Shell: React.FC<ShellProps> = ({
             className="flex items-center gap-3 text-right min-w-0"
           >
             <div className="relative shrink-0 flex items-center justify-center w-9 h-9 rounded-xl bg-white p-1 ring-1 ring-secondary/40">
-              {brandingLoading && !brandLogo ? (
-                <div className="w-full h-full rounded-lg bg-surface-container-high animate-pulse" />
-              ) : (
-                <SafeImage
-                  src={brandLogo}
-                  alt={brandName || 'شعار الشركة'}
-                  className="w-full h-full object-contain"
-                  fallbackIcon="local_shipping"
-                />
-              )}
+              <SafeImage
+                src={brandLogo}
+                fallbackSrc={LOCAL_TENANT_LOGO_URL}
+                alt={brandName || 'شعار الشركة'}
+                className="w-full h-full object-contain"
+                fallbackIcon="local_shipping"
+              />
               <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-secondary rounded-full ring-2 ring-surface" />
             </div>
             <div className="flex flex-col text-right min-w-0">
