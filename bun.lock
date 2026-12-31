@@ -8,7 +8,9 @@
         "@capacitor-community/speech-recognition": "^9.0.0",
         "@capacitor-community/text-to-speech": "^9.0.1",
         "@capacitor/android": "^9.1.1",
+        "@capacitor/app": "^9.0.3",
         "@capacitor/assets": "^4.0.0",
+        "@capacitor/browser": "^9.0.3",
         "@capacitor/cli": "^9.1.1",
         "@capacitor/core": "^9.1.1",
         "@google/genai": "^2.4.0",
@@ -231,7 +233,11 @@
 
     "@capacitor/android": ["@capacitor/android@9.2.1", "", { "peerDependencies": { "@capacitor/core": "^9.2.0" } }, "sha512-6U/jg0N04i8FUIYlUOOp6020K4jQm5d57Vv+cq45bdNlMtQ9EbtXBJ2Jt3N+FKMnujU85z1zvo5OReLCApoXmQ=="],
 
+    "@capacitor/app": ["@capacitor/app@9.0.3", "", { "peerDependencies": { "@capacitor/core": ">=9.0.0" } }, "sha512-Ln9rf8k3gjJFNeSy7jReeytLGnZFM6OGvnl5Vh2UMV6o9pg/8ypHz6/yO5Mo6gfFpAZNhpgT5V+d0YthzJLW8w=="],
+
     "@capacitor/assets": ["@capacitor/assets@4.0.0", "", { "dependencies": { "@ionic/cli-framework-output": "2.2.8", "@ionic/utils-array": "2.1.6", "@ionic/utils-fs": "3.1.7", "@trapezedev/project": "^7.0.10", "commander": "8.3.0", "debug": "4.3.4", "fs-extra": "10.1.0", "node-fetch": "2.7.0", "node-html-parser": "5.4.2", "sharp": "^0.35.5", "tslib": "2.6.2", "yargs": "17.7.2" }, "bin": { "capacitor-assets": "bin/capacitor-assets" } }, "sha512-6fi6bYunaawAZ9kkbJheB1Kon7AbqS3AYblQ2ocAnHGyO7YQX3gsgcH7hptklrpbcLT8B6KMyuBZqfDgChCyrw=="],
+
+    "@capacitor/browser": ["@capacitor/browser@9.0.3", "", { "peerDependencies": { "@capacitor/core": ">=9.0.0" } }, "sha512-qc58WrfYhTaAVZB9e8EO+QkzNoIJo2XexbOnTTkr8q/cI+qGwS5sYwfwB/SdnjBqmRCUn9uthKkxFWTEeKghUg=="],
 
     "@capacitor/cli": ["@capacitor/cli@9.2.1", "", { "dependencies": { "@ionic/cli-framework-output": "^2.2.8", "@ionic/utils-subprocess": "^3.0.1", "@ionic/utils-terminal": "^2.3.5", "agent-cli-detector": "^0.1.7", "commander": "^12.1.0", "debug": "^4.4.0", "env-paths": "^2.2.0", "fs-extra": "^11.2.0", "kleur": "^4.1.5", "native-run": "^2.1.0", "open": "^8.4.0", "plist": "^3.1.0", "prompts": "^2.4.2", "rimraf": "^6.0.1", "semver": "^7.6.3", "tar": "^8.0.2", "tslib": "^2.8.1", "xcode": "^4.0.0", "xml2js": "^0.6.2" }, "bin": { "cap": "bin/capacitor", "capacitor": "bin/capacitor" } }, "sha512-A/8/TcO5Syp3YIwsAat1/dpyokXT15We46xcNvgSaiEQzAFdkwh/kMIRAIsn2NfKUyDYlXcG+jjyOpKBJQI5hw=="],
 

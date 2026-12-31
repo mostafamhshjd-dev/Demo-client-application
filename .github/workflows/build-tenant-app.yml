@@ -660,28 +660,28 @@ jobs:
                     src = src.replace(/(package\s+[^;]+;)/, `$1\n${imp}`);
                   }
                 }
-                const bridgeSnippet = `
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        if (getBridge() != null && getBridge().getWebView() != null) {
-            getBridge().getWebView().addJavascriptInterface(new Object() {
-                @JavascriptInterface
-                public void openAppSettings() {
-                    runOnUiThread(() -> {
-                        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-                        Uri uri = Uri.fromParts("package", getPackageName(), null);
-                        intent.setData(uri);
-                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        startActivity(intent);
-                    });
-                }
-            }, "AndroidBridge");
-        }
-    }
-`;
+                const bridgeSnippet = [
+                  '    @Override',
+                  '    protected void onCreate(Bundle savedInstanceState) {',
+                  '        super.onCreate(savedInstanceState);',
+                  '        if (getBridge() != null && getBridge().getWebView() != null) {',
+                  '            getBridge().getWebView().addJavascriptInterface(new Object() {',
+                  '                @JavascriptInterface',
+                  '                public void openAppSettings() {',
+                  '                    runOnUiThread(() -> {',
+                  '                        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);',
+                  '                        Uri uri = Uri.fromParts("package", getPackageName(), null);',
+                  '                        intent.setData(uri);',
+                  '                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);',
+                  '                        startActivity(intent);',
+                  '                    });',
+                  '                }',
+                  '            }, "AndroidBridge");',
+                  '        }',
+                  '    }',
+                ].join('\n');
                 if (!src.includes('protected void onCreate(')) {
-                  src = src.replace(/public\s+class\s+MainActivity\s+extends\s+BridgeActivity\s*\{/, (m) => `${m}\n${bridgeSnippet}`);
+                  src = src.replace(/public\s+class\s+MainActivity\s+extends\s+BridgeActivity\s*\{/, (m) => `${m}\n${bridgeSnippet}\n`);
                 } else {
                   src = src.replace(
                     /(super\.onCreate\([^)]*\);)/,

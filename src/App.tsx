@@ -1,3 +1,4 @@
+import { App as CapacitorApp } from '@capacitor/app';
 import { CheckCheck } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppUpdateModal } from './components/AppUpdateModal';
@@ -78,6 +79,13 @@ export default function App() {
   const [mapTrackingNumber, setMapTrackingNumber] = useState<string>('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [dismissedUpdateCode, setDismissedUpdateCode] = useState<number | null>(null);
+  const [installedAppVersion, setInstalledAppVersion] = useState<{
+    code: number;
+    name: string;
+  }>(() => ({
+    code: BUILD_APP_VERSION_CODE,
+    name: BUILD_APP_VERSION_NAME,
+  }));
 
   const lastUpdateCheckRef = useRef<number>(0);
   const dashboardAlertsInitializedRef = useRef<boolean>(false);
@@ -134,16 +142,37 @@ export default function App() {
     };
   }, [activeTenantSlug]);
 
-  // Android Native only: re-check branding.php for newer client APK version when returning from background
+  // Android Native only: read real installed APK versionCode/versionName via App.getInfo()
+  // and re-check branding.php immediately on launch & resume from background
   useEffect(() => {
     if (!isAndroidNativePlatform()) return;
-    const cleanSlug = (activeTenantSlug || '').trim();
-    if (!cleanSlug) return;
 
     let mounted = true;
-    const checkForUpdateOnResume = () => {
+    CapacitorApp.getInfo()
+      .then((info) => {
+        if (!mounted) return;
+        const realBuild = Number(info?.build);
+        if (Number.isFinite(realBuild) && realBuild > 0) {
+          setInstalledAppVersion({
+            code: Math.floor(realBuild),
+            name: (info?.version || '').trim() || BUILD_APP_VERSION_NAME,
+          });
+        }
+      })
+      .catch(() => {
+        // Keep VITE_APP_VERSION_CODE / VITE_APP_VERSION_NAME fallback
+      });
+
+    const cleanSlug = (activeTenantSlug || '').trim();
+    if (!cleanSlug) {
+      return () => {
+        mounted = false;
+      };
+    }
+
+    const checkForUpdateOnResume = (force = false) => {
       const now = Date.now();
-      if (now - lastUpdateCheckRef.current < 15_000) return;
+      if (!force && now - lastUpdateCheckRef.current < 15_000) return;
       lastUpdateCheckRef.current = now;
       fetchTenantBranding(cleanSlug)
         .then((fresh) => {
@@ -162,58 +191,31 @@ export default function App() {
       }
     };
 
+    const handleFocus = () => checkForUpdateOnResume();
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', checkForUpdateOnResume);
+    window.addEventListener('focus', handleFocus);
 
-    let appStateHandle: { remove: () => void } | null = null;
-    try {
-      const capApp = (
-        window as unknown as {
-          Capacitor?: {
-            Plugins?: {
-              App?: {
-                addListener?: (
-                  event: string,
-                  cb: (state: { isActive: boolean }) => void
-                ) => Promise<{ remove: () => void }> | { remove: () => void };
-              };
-            };
-          };
-        }
-      ).Capacitor?.Plugins?.App;
-
-      if (typeof capApp?.addListener === 'function') {
-        const maybePromise = capApp.addListener('appStateChange', (state) => {
-          if (state?.isActive) {
-            checkForUpdateOnResume();
-          }
-        });
-        if (maybePromise && typeof (maybePromise as Promise<{ remove: () => void }>).then === 'function') {
-          (maybePromise as Promise<{ remove: () => void }>)
-            .then((handle) => {
-              if (mounted) {
-                appStateHandle = handle;
-              } else {
-                handle?.remove?.();
-              }
-            })
-            .catch(() => {});
-        } else {
-          appStateHandle = maybePromise as { remove: () => void };
-        }
+    let appStateHandle: { remove: () => Promise<void> } | null = null;
+    CapacitorApp.addListener('appStateChange', (state) => {
+      if (state?.isActive) {
+        checkForUpdateOnResume(true);
       }
-    } catch {
-      // Capacitor App plugin not installed; visibilitychange/focus handles resume
-    }
+    })
+      .then((handle) => {
+        if (mounted) {
+          appStateHandle = handle;
+        } else {
+          void handle.remove();
+        }
+      })
+      .catch(() => {});
 
     return () => {
       mounted = false;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', checkForUpdateOnResume);
-      try {
-        appStateHandle?.remove?.();
-      } catch {
-        // ignore listener cleanup errors
+      window.removeEventListener('focus', handleFocus);
+      if (appStateHandle) {
+        void appStateHandle.remove().catch(() => {});
       }
     };
   }, [activeTenantSlug]);
@@ -497,25 +499,29 @@ export default function App() {
   }, [showToast, resetAlertTracking]);
 
   const serverAppVersion = tenantBranding?.clientAppVersion;
+  const serverVersionCode = Number(serverAppVersion?.versionCode ?? 0);
+  const currentVersionCode = Number(installedAppVersion.code ?? 0);
   const shouldShowUpdateModal = Boolean(
     isAndroidNativePlatform() &&
-      BUILD_APP_VERSION_CODE > 0 &&
       serverAppVersion &&
-      serverAppVersion.versionCode > BUILD_APP_VERSION_CODE &&
+      Number.isFinite(serverVersionCode) &&
+      Number.isFinite(currentVersionCode) &&
+      currentVersionCode > 0 &&
+      serverVersionCode > currentVersionCode &&
       (serverAppVersion.forceUpdate === true ||
-        dismissedUpdateCode !== serverAppVersion.versionCode)
+        dismissedUpdateCode !== serverVersionCode)
   );
 
   const updateModalNode =
     shouldShowUpdateModal && serverAppVersion ? (
       <AppUpdateModal
         update={serverAppVersion}
-        currentVersionName={BUILD_APP_VERSION_NAME}
-        currentVersionCode={BUILD_APP_VERSION_CODE}
+        currentVersionName={installedAppVersion.name}
+        currentVersionCode={currentVersionCode}
         fallbackApkUrl={tenantBranding?.apkUrl || getInstallClientUrl(activeTenantSlug)}
         onDismiss={() => {
           if (serverAppVersion.forceUpdate !== true) {
-            setDismissedUpdateCode(serverAppVersion.versionCode);
+            setDismissedUpdateCode(serverVersionCode);
           }
         }}
       />

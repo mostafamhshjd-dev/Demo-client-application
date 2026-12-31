@@ -1,5 +1,7 @@
+import { Browser } from '@capacitor/browser';
 import { Download, Sparkles, X } from 'lucide-react';
 import React from 'react';
+import { isNativeCapacitorPlatform } from '../hooks/usePWAInstall';
 import { ClientAppVersionInfo } from '../types/logistics';
 
 interface AppUpdateModalProps {
@@ -23,8 +25,22 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
     ? update.versionName
     : `v${update.versionName}`;
 
-  const handleUpdateClick = () => {
+  const handleUpdateClick = async () => {
     if (!targetUrl) return;
+    if (isNativeCapacitorPlatform()) {
+      try {
+        await Browser.open({ url: targetUrl });
+        return;
+      } catch {
+        // Fallback below if Browser plugin fails
+      }
+      try {
+        const opened = window.open(targetUrl, '_system');
+        if (opened) return;
+      } catch {
+        // Fallback below
+      }
+    }
     const link = document.createElement('a');
     link.href = targetUrl;
     link.target = '_blank';
