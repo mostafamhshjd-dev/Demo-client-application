@@ -11,8 +11,6 @@ import {
   Link2,
   MapPin,
   MessageCircle,
-  Mic,
-  MicOff,
   Package,
   PhoneCall,
   Plus,
@@ -31,7 +29,6 @@ import {
   Zap,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useVoiceDictation } from '../hooks/useVoiceDictation';
 import {
   ApiError,
   calculatePrice,
@@ -80,6 +77,7 @@ import {
   parseWhatsAppOrderText,
 } from '../utils/whatsappParser';
 import { BulkOrderFinalItem, BulkSmartPasteModal } from './BulkSmartPasteModal';
+import { VoiceInputButton } from './VoiceInputButton';
 
 interface QuickOrderScreenProps {
   currencySymbol?: string;
@@ -300,7 +298,6 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState<string | null>(null);
 
   const activeCurrency = metaCurrency || currencySymbol || getStoredCurrencySymbol();
-  const voice = useVoiceDictation((msg) => onShowToast(msg));
 
   const loadMeta = useCallback(async () => {
     setMetaLoading(true);
@@ -1648,13 +1645,22 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
 
         {pasteBoxOpen && (
           <div className="space-y-2 pt-1">
-            <textarea
-              rows={3}
-              value={pasteRawText}
-              onChange={(e) => setPasteRawText(e.target.value)}
-              placeholder={'الصق رسالة العميل من واتساب هنا...\nمثال: أحمد علي 01012345678 مدينة نصر شارع عباس العقاد عمارة 5 - تيشيرت أسود - 250 ج'}
-              className="w-full rounded-xl bg-surface-container-lowest text-on-surface text-xs p-3 outline-none focus:ring-1 focus:ring-primary/50 placeholder:text-outline resize-none text-right"
-            />
+            <div className="flex items-start gap-2">
+              <textarea
+                rows={3}
+                value={pasteRawText}
+                onChange={(e) => setPasteRawText(e.target.value)}
+                placeholder={'الصق رسالة العميل من واتساب هنا...\nمثال: أحمد علي 01012345678 مدينة نصر شارع عباس العقاد عمارة 5 - تيشيرت أسود - 250 ج'}
+                className="flex-1 min-w-0 rounded-xl bg-surface-container-lowest text-on-surface text-xs p-3 outline-none focus:ring-1 focus:ring-primary/50 placeholder:text-outline resize-none text-right"
+              />
+              <VoiceInputButton
+                fieldKey="quick-paste-raw"
+                value={pasteRawText}
+                onValueChange={setPasteRawText}
+                label="إملاء رسالة الطلب"
+                onError={onShowToast}
+              />
+            </div>
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
@@ -1754,18 +1760,29 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
                 </button>
               </div>
             </label>
-            <div className="relative flex items-center" dir="ltr">
-              <input
-                ref={phoneInputRef}
-                type="tel"
-                inputMode="numeric"
-                required={queuedOrders.length === 0 || hasAnyDraftInput}
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0 flex items-center" dir="ltr">
+                <input
+                  ref={phoneInputRef}
+                  type="tel"
+                  inputMode="numeric"
+                  required={queuedOrders.length === 0 || hasAnyDraftInput}
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="01XXXXXXXXX"
+                  className="w-full h-11 bg-surface-container-lowest text-on-surface font-telemetry text-base rounded-xl px-3 pr-10 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-left"
+                />
+                <Smartphone className="w-4 h-4 absolute right-3 text-on-surface-variant pointer-events-none" />
+              </div>
+              <VoiceInputButton
+                fieldKey="quick-phone"
+                mode="phone"
+                append={false}
                 value={customerPhone}
-                onChange={(e) => setCustomerPhone(e.target.value)}
-                placeholder="01XXXXXXXXX"
-                className="w-full h-11 bg-surface-container-lowest text-on-surface font-telemetry text-base rounded-xl px-3 pr-10 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-left"
+                onValueChange={setCustomerPhone}
+                label="إملاء رقم موبايل العميل"
+                onError={onShowToast}
               />
-              <Smartphone className="w-4 h-4 absolute right-3 text-on-surface-variant pointer-events-none" />
             </div>
             {lookupMatchedInfo && (
               <span className="text-[11px] font-bold text-secondary flex items-center gap-1">
@@ -1781,14 +1798,24 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
               <span>اسم العميل / المستلم</span>
               <span className="text-error font-bold">*</span>
             </label>
-            <input
-              type="text"
-              required={queuedOrders.length === 0 || hasAnyDraftInput}
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              placeholder="الاسم الكامل للعميل / المستلم"
-              className="w-full h-11 bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-right"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                required={queuedOrders.length === 0 || hasAnyDraftInput}
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                placeholder="الاسم الكامل للعميل / المستلم"
+                className="flex-1 min-w-0 h-11 bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-right"
+              />
+              <VoiceInputButton
+                fieldKey="quick-name"
+                append={false}
+                value={customerName}
+                onValueChange={setCustomerName}
+                label="إملاء اسم العميل"
+                onError={onShowToast}
+              />
+            </div>
           </div>
         </div>
 
@@ -1963,41 +1990,36 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
               placeholder="عنوان الشارع / المنطقة..."
               className="flex-1 min-w-0 h-11 bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-right"
             />
-            {voice.supported && (
-              <button
-                type="button"
-                onClick={() =>
-                  voice.toggleListening('address', (text) => {
-                    setAddress((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
-                  })
-                }
-                aria-label="إملاء العنوان صوتياً"
-                className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                  voice.listeningField === 'address'
-                    ? 'bg-error text-on-error animate-pulse'
-                    : 'bg-surface-container-high text-on-surface-variant hover:text-primary'
-                }`}
-              >
-                {voice.listeningField === 'address' ? (
-                  <MicOff className="w-5 h-5" />
-                ) : (
-                  <Mic className="w-5 h-5" />
-                )}
-              </button>
-            )}
+            <VoiceInputButton
+              fieldKey="quick-address"
+              value={address}
+              onValueChange={setAddress}
+              label="إملاء العنوان التفصيلي"
+              onError={onShowToast}
+            />
           </div>
 
           <div className="flex flex-col gap-1 pt-0.5">
             <label className="text-[11px] font-semibold text-on-surface-variant">
               العمارة / الدور / الشقة / علامة مميزة
             </label>
-            <input
-              type="text"
-              value={addressDetail}
-              onChange={(e) => setAddressDetail(e.target.value)}
-              placeholder="مثال: عمارة 5، الدور 3، شقة 7، بجوار..."
-              className="w-full h-10 bg-surface-container-lowest text-on-surface text-xs rounded-xl px-3 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-right"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={addressDetail}
+                onChange={(e) => setAddressDetail(e.target.value)}
+                placeholder="مثال: عمارة 5، الدور 3، شقة 7، بجوار..."
+                className="flex-1 min-w-0 h-10 bg-surface-container-lowest text-on-surface text-xs rounded-xl px-3 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-right"
+              />
+              <VoiceInputButton
+                fieldKey="quick-address-detail"
+                size="sm"
+                value={addressDetail}
+                onValueChange={setAddressDetail}
+                label="إملاء تفاصيل العمارة والشقة"
+                onError={onShowToast}
+              />
+            </div>
           </div>
 
           {showMapsInput && (
@@ -2041,28 +2063,13 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
                 className="w-full min-w-0 bg-transparent text-sm font-telemetry font-bold text-on-surface outline-none text-center"
               />
             </div>
-            {voice.supported && (
-              <button
-                type="button"
-                onClick={() =>
-                  voice.toggleListening('content', (text) => {
-                    setContentDescription((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
-                  })
-                }
-                aria-label="إملاء محتوى الطلب صوتياً"
-                className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                  voice.listeningField === 'content'
-                    ? 'bg-error text-on-error animate-pulse'
-                    : 'bg-surface-container-high text-on-surface-variant hover:text-primary'
-                }`}
-              >
-                {voice.listeningField === 'content' ? (
-                  <MicOff className="w-5 h-5" />
-                ) : (
-                  <Mic className="w-5 h-5" />
-                )}
-              </button>
-            )}
+            <VoiceInputButton
+              fieldKey="quick-content"
+              value={contentDescription}
+              onValueChange={setContentDescription}
+              label="إملاء محتوى الطلب"
+              onError={onShowToast}
+            />
           </div>
         </div>
 
@@ -2143,24 +2150,39 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
               isPrepaidSelected ? 'opacity-45' : 'opacity-100'
             }`}
           >
-            <div className="sm:col-span-4 relative flex items-center" dir="ltr">
-              <input
-                type="number"
-                inputMode="decimal"
-                min="0"
-                step="any"
+            <div className="sm:col-span-4 flex items-center gap-1.5">
+              <div className="relative flex-1 min-w-0 flex items-center" dir="ltr">
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  disabled={isPrepaidSelected}
+                  value={isPrepaidSelected ? '0' : codAmountInput}
+                  onChange={(e) => {
+                    setPaymentMethod('cod');
+                    setCodAmountInput(e.target.value);
+                  }}
+                  placeholder="0"
+                  className="w-full h-11 bg-surface-container-lowest text-on-surface font-telemetry text-base font-bold rounded-xl px-3 pl-12 outline-none focus:ring-2 focus:ring-secondary/40 text-right disabled:opacity-55"
+                />
+                <span className="absolute left-3 text-xs font-semibold text-on-surface-variant pointer-events-none">
+                  {activeCurrency}
+                </span>
+              </div>
+              <VoiceInputButton
+                fieldKey="quick-amount"
+                mode="number"
+                append={false}
                 disabled={isPrepaidSelected}
-                value={isPrepaidSelected ? '0' : codAmountInput}
-                onChange={(e) => {
+                value={codAmountInput}
+                onValueChange={(val) => {
                   setPaymentMethod('cod');
-                  setCodAmountInput(e.target.value);
+                  setCodAmountInput(val);
                 }}
-                placeholder="0"
-                className="w-full h-11 bg-surface-container-lowest text-on-surface font-telemetry text-base font-bold rounded-xl px-3 pl-12 outline-none focus:ring-2 focus:ring-secondary/40 text-right disabled:opacity-55"
+                label="إملاء المبلغ أو السعر"
+                onError={onShowToast}
               />
-              <span className="absolute left-3 text-xs font-semibold text-on-surface-variant pointer-events-none">
-                {activeCurrency}
-              </span>
             </div>
 
             <div className="sm:col-span-8 flex flex-wrap items-center gap-1.5">
@@ -2194,13 +2216,22 @@ export const QuickOrderScreen: React.FC<QuickOrderScreenProps> = ({
           <label className="text-xs font-semibold text-on-surface-variant">
             ملاحظات للمندوب (اختياري)
           </label>
-          <input
-            type="text"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="مثال: الاتصال قبل الوصول بنصف ساعة، قابل للكسر..."
-            className="w-full h-11 bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-right"
-          />
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="مثال: الاتصال قبل الوصول بنصف ساعة، قابل للكسر..."
+              className="flex-1 min-w-0 h-11 bg-surface-container-lowest text-on-surface text-sm rounded-xl px-3 outline-none focus:ring-2 focus:ring-secondary/40 placeholder:text-outline text-right"
+            />
+            <VoiceInputButton
+              fieldKey="quick-notes"
+              value={notes}
+              onValueChange={setNotes}
+              label="إملاء ملاحظات للمندوب"
+              onError={onShowToast}
+            />
+          </div>
         </div>
 
         {formError && (

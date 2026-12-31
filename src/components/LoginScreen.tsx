@@ -28,6 +28,7 @@ import {
 } from '../services/api';
 import { MerchantProfile, TenantBranding } from '../types/logistics';
 import { SafeImage } from './SafeImage';
+import { VoiceInputButton } from './VoiceInputButton';
 
 interface LoginScreenProps {
   tenantSlug?: string;
@@ -200,19 +201,29 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 <IdCard className="w-4 h-4 text-primary" />
                 <span>اسم المستخدم أو رقم الهاتف</span>
               </label>
-              <div className="relative flex items-center bg-surface-container-lowest rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-primary/40">
-                <input
-                  type="text"
-                  required
-                  autoComplete="username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="أدخل اسم المستخدم الخاص بحساب التاجر"
-                  className="w-full bg-transparent px-3 py-3 text-sm text-on-surface placeholder:text-outline focus:outline-none text-right"
-                />
-                <div className="pl-3 pr-1 text-on-surface-variant flex items-center">
-                  <Store className="w-5 h-5" />
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0 flex items-center bg-surface-container-lowest rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-primary/40">
+                  <input
+                    type="text"
+                    required
+                    autoComplete="username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="أدخل اسم المستخدم الخاص بحساب التاجر"
+                    className="w-full bg-transparent px-3 py-3 text-sm text-on-surface placeholder:text-outline focus:outline-none text-right"
+                  />
+                  <div className="pl-3 pr-1 text-on-surface-variant flex items-center">
+                    <Store className="w-5 h-5" />
+                  </div>
                 </div>
+                <VoiceInputButton
+                  fieldKey="login-username"
+                  append={false}
+                  value={username}
+                  onValueChange={setUsername}
+                  label="إملاء اسم المستخدم أو رقم الهاتف"
+                  onError={onShowToast}
+                />
               </div>
             </div>
 

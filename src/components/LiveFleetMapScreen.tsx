@@ -41,6 +41,7 @@ import {
 } from '../utils/mapMarkers';
 import { formatTelHref, formatWhatsAppHref } from '../utils/phone';
 import { AnimatedAvatar } from './AnimatedAvatar';
+import { VoiceInputButton } from './VoiceInputButton';
 
 interface LiveFleetMapScreenProps {
   recentShipments: Shipment[];
@@ -543,6 +544,14 @@ export const LiveFleetMapScreen: React.FC<LiveFleetMapScreenProps> = ({
           />
           <Search className="w-5 h-5 absolute right-3 top-3 text-on-surface-variant" />
         </div>
+        <VoiceInputButton
+          fieldKey="fleet-map-search"
+          append={false}
+          value={trackingQuery}
+          onValueChange={setTrackingQuery}
+          label="إملاء رقم التتبع"
+          onError={onShowToast}
+        />
         <button
           type="submit"
           disabled={trackLoading}

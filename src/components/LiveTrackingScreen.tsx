@@ -63,6 +63,7 @@ import {
   formatMerchantStatusLabel,
   formatTimelineDateTime,
 } from '../utils/formatters';
+import { VoiceInputButton } from './VoiceInputButton';
 import {
   attachDualBaseLayers,
   attachEsriWithOsmFallback,
@@ -1143,6 +1144,14 @@ export const LiveTrackingScreen: React.FC<LiveTrackingScreenProps> = ({
                       onChange={(e) => setNoteInput(e.target.value)}
                       placeholder="أضف ملاحظة لإدارة العمليات أو المندوب..."
                       className="flex-1 min-w-0 bg-surface-container-lowest text-on-surface text-xs rounded-lg px-3 py-2.5 outline-none focus:ring-1 focus:ring-primary/40 text-right"
+                    />
+                    <VoiceInputButton
+                      fieldKey="tracking-note"
+                      size="sm"
+                      value={noteInput}
+                      onValueChange={setNoteInput}
+                      label="إملاء ملاحظة للشحنة"
+                      onError={onShowToast}
                     />
                     <button
                       type="submit"

@@ -24,6 +24,7 @@ import {
   parseBulkWhatsAppOrders,
   WHATSAPP_ORDER_TEMPLATE,
 } from '../utils/whatsappParser';
+import { VoiceInputButton } from './VoiceInputButton';
 
 export interface BulkOrderFinalItem {
   customerName: string;
@@ -741,15 +742,23 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                 يفضل وضع <span dir="ltr" className="font-telemetry font-bold text-on-surface">---</span> بين كل أوردر وآخر (أو الصق الرسائل كما هي وسيتم فصلها تلقائياً برقم الموبايل).
               </p>
             )}
-            <textarea
-              rows={rows.length > 0 ? 3 : 5}
-              value={rawText}
-              onChange={(e) => setRawText(e.target.value)}
-              placeholder={
-                'مثال:\nأحمد علي 01012345678 مدينة نصر شارع عباس العقاد عمارة 5 - تيشيرت عدد 2 - 450 ج\n---\nسارة محمود 01234567890 العاشر من رمضان مجاورة 3 - 2 برجر + 1 بطاطس - 350 ج'
-              }
-              className="w-full rounded-xl bg-surface-container-lowest text-on-surface text-xs p-3 outline-none focus:ring-2 focus:ring-primary/40 placeholder:text-outline resize-y text-right leading-relaxed"
-            />
+            <div className="flex items-start gap-2">
+              <textarea
+                rows={rows.length > 0 ? 3 : 5}
+                value={rawText}
+                onChange={(e) => setRawText(e.target.value)}
+                placeholder={
+                  'مثال:\nأحمد علي 01012345678 مدينة نصر شارع عباس العقاد عمارة 5 - تيشيرت عدد 2 - 450 ج\n---\nسارة محمود 01234567890 العاشر من رمضان مجاورة 3 - 2 برجر + 1 بطاطس - 350 ج'
+                }
+                className="flex-1 min-w-0 rounded-xl bg-surface-container-lowest text-on-surface text-xs p-3 outline-none focus:ring-2 focus:ring-primary/40 placeholder:text-outline resize-y text-right leading-relaxed"
+              />
+              <VoiceInputButton
+                fieldKey="bulk-raw-text"
+                value={rawText}
+                onValueChange={setRawText}
+                label="إملاء قائمة الطلبات"
+              />
+            </div>
             <button
               type="button"
               onClick={handleAnalyze}
@@ -897,17 +906,27 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                       {/* Row 1: Name & Phone */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <div className="flex flex-col gap-0.5 min-w-0">
-                          <input
-                            type="text"
-                            value={row.customerName}
-                            onChange={(e) => updateRow(row.localId, { customerName: e.target.value })}
-                            placeholder="اسم العميل / المستلم *"
-                            className={`h-9 rounded-lg px-2.5 text-xs text-on-surface outline-none text-right w-full min-w-0 ${
-                              flag.needsNameReview
-                                ? 'bg-amber-500/15 ring-1 ring-amber-400 placeholder:text-amber-300/80'
-                                : 'bg-surface-container-lowest focus:ring-1 focus:ring-primary/50'
-                            }`}
-                          />
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <input
+                              type="text"
+                              value={row.customerName}
+                              onChange={(e) => updateRow(row.localId, { customerName: e.target.value })}
+                              placeholder="اسم العميل / المستلم *"
+                              className={`h-9 rounded-lg px-2.5 text-xs text-on-surface outline-none text-right flex-1 min-w-0 ${
+                                flag.needsNameReview
+                                  ? 'bg-amber-500/15 ring-1 ring-amber-400 placeholder:text-amber-300/80'
+                                  : 'bg-surface-container-lowest focus:ring-1 focus:ring-primary/50'
+                              }`}
+                            />
+                            <VoiceInputButton
+                              fieldKey={`bulk-${row.localId}-name`}
+                              size="sm"
+                              append={false}
+                              value={row.customerName}
+                              onValueChange={(val) => updateRow(row.localId, { customerName: val })}
+                              label="إملاء اسم المستلم"
+                            />
+                          </div>
                           {flag.needsNameReview && (
                             <span className="text-[10px] font-semibold text-amber-300 px-1">
                               {row.customerName.trim() === 'عميل'
@@ -916,21 +935,32 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                             </span>
                           )}
                         </div>
-                        <input
-                          type="tel"
-                          inputMode="numeric"
-                          dir="ltr"
-                          value={row.customerPhone}
-                          onChange={(e) =>
-                            updateRow(row.localId, { customerPhone: e.target.value })
-                          }
-                          placeholder="01XXXXXXXXX *"
-                          className={`h-9 bg-surface-container-lowest rounded-lg px-2.5 text-xs font-telemetry text-on-surface outline-none text-left w-full min-w-0 ${
-                            flag.missingPhone
-                              ? 'ring-1 ring-amber-400'
-                              : 'focus:ring-1 focus:ring-primary/50'
-                          }`}
-                        />
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <input
+                            type="tel"
+                            inputMode="numeric"
+                            dir="ltr"
+                            value={row.customerPhone}
+                            onChange={(e) =>
+                              updateRow(row.localId, { customerPhone: e.target.value })
+                            }
+                            placeholder="01XXXXXXXXX *"
+                            className={`h-9 bg-surface-container-lowest rounded-lg px-2.5 text-xs font-telemetry text-on-surface outline-none text-left flex-1 min-w-0 ${
+                              flag.missingPhone
+                                ? 'ring-1 ring-amber-400'
+                                : 'focus:ring-1 focus:ring-primary/50'
+                            }`}
+                          />
+                          <VoiceInputButton
+                            fieldKey={`bulk-${row.localId}-phone`}
+                            size="sm"
+                            mode="phone"
+                            append={false}
+                            value={row.customerPhone}
+                            onValueChange={(val) => updateRow(row.localId, { customerPhone: val })}
+                            label="إملاء رقم الموبايل"
+                          />
+                        </div>
                       </div>
 
                       {/* Row 2: Governorate & Area (strictly from package) */}
@@ -1006,29 +1036,49 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                       })()}
 
                       {/* Row 3: Address */}
-                      <input
-                        type="text"
-                        value={row.address}
-                        onChange={(e) => updateRow(row.localId, { address: e.target.value })}
-                        placeholder="العنوان التفصيلي / العلامة المميزة *"
-                        className={`w-full h-9 bg-surface-container-lowest rounded-lg px-2.5 text-xs text-on-surface outline-none text-right min-w-0 ${
-                          flag.missingAddress
-                            ? 'ring-1 ring-amber-400'
-                            : 'focus:ring-1 focus:ring-primary/50'
-                        }`}
-                      />
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <input
+                          type="text"
+                          value={row.address}
+                          onChange={(e) => updateRow(row.localId, { address: e.target.value })}
+                          placeholder="العنوان التفصيلي / العلامة المميزة *"
+                          className={`flex-1 h-9 bg-surface-container-lowest rounded-lg px-2.5 text-xs text-on-surface outline-none text-right min-w-0 ${
+                            flag.missingAddress
+                              ? 'ring-1 ring-amber-400'
+                              : 'focus:ring-1 focus:ring-primary/50'
+                          }`}
+                        />
+                        <VoiceInputButton
+                          fieldKey={`bulk-${row.localId}-address`}
+                          size="sm"
+                          value={row.address}
+                          onValueChange={(val) => updateRow(row.localId, { address: val })}
+                          label="إملاء العنوان التفصيلي"
+                        />
+                      </div>
 
                       {/* Row 4: Content + Quantity + COD/Prepaid */}
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                        <input
-                          type="text"
-                          value={row.contentDescription}
-                          onChange={(e) =>
-                            updateRow(row.localId, { contentDescription: e.target.value })
-                          }
-                          placeholder="محتوى الطلب"
-                          className="sm:col-span-5 h-9 bg-surface-container-lowest rounded-lg px-2.5 text-xs text-on-surface outline-none focus:ring-1 focus:ring-primary/50 text-right w-full min-w-0"
-                        />
+                        <div className="sm:col-span-5 flex items-center gap-1.5 min-w-0">
+                          <input
+                            type="text"
+                            value={row.contentDescription}
+                            onChange={(e) =>
+                              updateRow(row.localId, { contentDescription: e.target.value })
+                            }
+                            placeholder="محتوى الطلب"
+                            className="flex-1 h-9 bg-surface-container-lowest rounded-lg px-2.5 text-xs text-on-surface outline-none focus:ring-1 focus:ring-primary/50 text-right min-w-0"
+                          />
+                          <VoiceInputButton
+                            fieldKey={`bulk-${row.localId}-content`}
+                            size="sm"
+                            value={row.contentDescription}
+                            onValueChange={(val) =>
+                              updateRow(row.localId, { contentDescription: val })
+                            }
+                            label="إملاء محتوى الطلب"
+                          />
+                        </div>
                         <div className="sm:col-span-2 flex items-center gap-1 bg-surface-container-lowest rounded-lg px-2 h-9 min-w-0">
                           <span className="text-[10px] text-on-surface-variant shrink-0">عدد</span>
                           <input
@@ -1063,6 +1113,21 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                               flag.missingAmount ? 'ring-1 ring-amber-400' : ''
                             }`}
                           />
+                          <VoiceInputButton
+                            fieldKey={`bulk-${row.localId}-price`}
+                            size="sm"
+                            mode="number"
+                            append={false}
+                            disabled={row.paymentMethod === 'prepaid'}
+                            value={row.codInput}
+                            onValueChange={(val) =>
+                              updateRow(row.localId, {
+                                paymentMethod: 'cod',
+                                codInput: val,
+                              })
+                            }
+                            label="إملاء السعر"
+                          />
                           <button
                             type="button"
                             onClick={() =>
@@ -1084,13 +1149,22 @@ export const BulkSmartPasteModal: React.FC<BulkSmartPasteModalProps> = ({
                       </div>
 
                       {/* Row 5: Notes */}
-                      <input
-                        type="text"
-                        value={row.notes}
-                        onChange={(e) => updateRow(row.localId, { notes: e.target.value })}
-                        placeholder="ملاحظات للمندوب (مثال: لو مقفول واتساب، قبل المغرب...)"
-                        className="w-full h-8 bg-surface-container-lowest rounded-lg px-2.5 text-[11px] text-on-surface outline-none focus:ring-1 focus:ring-primary/50 text-right min-w-0"
-                      />
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <input
+                          type="text"
+                          value={row.notes}
+                          onChange={(e) => updateRow(row.localId, { notes: e.target.value })}
+                          placeholder="ملاحظات للمندوب (مثال: لو مقفول واتساب، قبل المغرب...)"
+                          className="flex-1 h-8 bg-surface-container-lowest rounded-lg px-2.5 text-[11px] text-on-surface outline-none focus:ring-1 focus:ring-primary/50 text-right min-w-0"
+                        />
+                        <VoiceInputButton
+                          fieldKey={`bulk-${row.localId}-notes`}
+                          size="sm"
+                          value={row.notes}
+                          onValueChange={(val) => updateRow(row.localId, { notes: val })}
+                          label="إملاء ملاحظات للمندوب"
+                        />
+                      </div>
                     </div>
                   );
                 })}

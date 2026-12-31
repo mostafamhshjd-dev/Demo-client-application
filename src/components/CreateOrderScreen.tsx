@@ -73,6 +73,7 @@ import {
   mergeFullAddress,
   normalizePhoneDigits,
 } from '../utils/formatters';
+import { VoiceInputButton } from './VoiceInputButton';
 import { attachEsriWithOsmFallback } from '../utils/leafletTiles';
 import { createPickerPinIcon } from '../utils/mapMarkers';
 import {
@@ -2188,18 +2189,29 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
                 </span>
               )}
             </label>
-            <div className="relative flex items-center" dir="ltr">
-              <input
-                ref={phoneInputRef}
-                type="tel"
-                required
-                inputMode="numeric"
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0 flex items-center" dir="ltr">
+                <input
+                  ref={phoneInputRef}
+                  type="tel"
+                  required
+                  inputMode="numeric"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="01XXXXXXXXX"
+                  className="w-full bg-surface-container-lowest text-on-surface font-telemetry text-base rounded-lg px-3 py-2.5 pr-10 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors tracking-wider text-left"
+                />
+                <Smartphone className="w-4 h-4 absolute right-3 text-on-surface-variant/50 pointer-events-none" />
+              </div>
+              <VoiceInputButton
+                fieldKey="create-phone"
+                mode="phone"
+                append={false}
                 value={customerPhone}
-                onChange={(e) => setCustomerPhone(e.target.value)}
-                placeholder="01XXXXXXXXX"
-                className="w-full bg-surface-container-lowest text-on-surface font-telemetry text-base rounded-lg px-3 py-2.5 pr-10 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors tracking-wider text-left"
+                onValueChange={setCustomerPhone}
+                label="إملاء رقم هاتف العميل"
+                onError={onShowToast}
               />
-              <Smartphone className="w-4 h-4 absolute right-3 text-on-surface-variant/50 pointer-events-none" />
             </div>
             {repeatCustomerBadge && (
               <span className="inline-flex items-center gap-1.5 self-start px-2.5 py-1 rounded-lg bg-secondary/15 border border-secondary/30 text-secondary text-[11px] font-bold">
@@ -2215,16 +2227,26 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
               <span>اسم العميل / المستلم</span>
               <span className="text-error font-bold">*</span>
             </label>
-            <div className="relative flex items-center">
-              <input
-                type="text"
-                required
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0 flex items-center">
+                <input
+                  type="text"
+                  required
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="أدخل اسم العميل / المستلم الكامل"
+                  className="w-full bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 pl-10 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors text-right"
+                />
+                <IdCard className="w-5 h-5 absolute left-3 text-on-surface-variant/60 pointer-events-none" />
+              </div>
+              <VoiceInputButton
+                fieldKey="create-name"
+                append={false}
                 value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-                placeholder="أدخل اسم العميل / المستلم الكامل"
-                className="w-full bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 pl-10 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors text-right"
+                onValueChange={setCustomerName}
+                label="إملاء اسم المستلم"
+                onError={onShowToast}
               />
-              <IdCard className="w-5 h-5 absolute left-3 text-on-surface-variant/60 pointer-events-none" />
             </div>
           </div>
 
@@ -2354,16 +2376,25 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
               <span>عنوان الشارع / الموقع من الخريطة</span>
               <span className="text-error font-bold">*</span>
             </label>
-            <div className="relative flex items-center">
-              <input
-                type="text"
-                required={!addressDetail.trim()}
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0 flex items-center">
+                <input
+                  type="text"
+                  required={!addressDetail.trim()}
+                  value={address}
+                  onChange={(e) => handleAddressInputChange(e.target.value)}
+                  placeholder="اسم الشارع أو الموقع العام من الخريطة"
+                  className="w-full bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 pl-10 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors text-right"
+                />
+                <MapPin className="w-5 h-5 absolute left-3 text-on-surface-variant/60 pointer-events-none" />
+              </div>
+              <VoiceInputButton
+                fieldKey="create-address"
                 value={address}
-                onChange={(e) => handleAddressInputChange(e.target.value)}
-                placeholder="اسم الشارع أو الموقع العام من الخريطة"
-                className="w-full bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 pl-10 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors text-right"
+                onValueChange={handleAddressInputChange}
+                label="إملاء عنوان الشارع"
+                onError={onShowToast}
               />
-              <MapPin className="w-5 h-5 absolute left-3 text-on-surface-variant/60 pointer-events-none" />
             </div>
           </div>
 
@@ -2372,13 +2403,22 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             <label className="text-xs font-semibold text-on-surface-variant">
               العمارة / الدور / الشقة / علامة مميزة
             </label>
-            <input
-              type="text"
-              value={addressDetail}
-              onChange={(e) => setAddressDetail(e.target.value)}
-              placeholder="مثال: عمارة 12، الدور الرابع، شقة 8، بجوار صيدلية..."
-              className="w-full bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors text-right"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={addressDetail}
+                onChange={(e) => setAddressDetail(e.target.value)}
+                placeholder="مثال: عمارة 12، الدور الرابع، شقة 8، بجوار صيدلية..."
+                className="flex-1 min-w-0 bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors text-right"
+              />
+              <VoiceInputButton
+                fieldKey="create-address-detail"
+                value={addressDetail}
+                onValueChange={setAddressDetail}
+                label="إملاء تفاصيل العمارة والدور والشقة"
+                onError={onShowToast}
+              />
+            </div>
           </div>
 
           {/* 3-Way Recipient Location Box + Confirm Button (Hidden when live_map_enabled is false) */}
@@ -2498,27 +2538,38 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
               </div>
 
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                <div className="relative flex-1 min-w-0 flex items-center bg-surface-container-lowest rounded-lg focus-within:ring-1 focus-within:ring-primary/50">
-                  <Search className="w-4 h-4 absolute right-3 text-on-surface-variant pointer-events-none" />
-                  <input
-                    type="text"
+                <div className="flex flex-1 min-w-0 items-center gap-1.5">
+                  <div className="relative flex-1 min-w-0 flex items-center bg-surface-container-lowest rounded-lg focus-within:ring-1 focus-within:ring-primary/50">
+                    <Search className="w-4 h-4 absolute right-3 text-on-surface-variant pointer-events-none" />
+                    <input
+                      type="text"
+                      value={geocodeQuery}
+                      onChange={(e) => setGeocodeQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleRunScopedSearch();
+                        }
+                      }}
+                      onFocus={() => {
+                        if (suggestions.length > 0) setSuggestionsOpen(true);
+                      }}
+                      placeholder="اكتب الشارع أو العنوان التفصيلي للبحث..."
+                      className="w-full h-10 bg-transparent pr-9 pl-8 text-xs text-on-surface placeholder:text-outline focus:outline-none text-right"
+                    />
+                    {(suggestLoading || regionLocating) && (
+                      <RefreshCw className="w-3.5 h-3.5 absolute left-2.5 text-primary animate-spin" />
+                    )}
+                  </div>
+                  <VoiceInputButton
+                    fieldKey="create-geocode-search"
+                    size="sm"
+                    append={false}
                     value={geocodeQuery}
-                    onChange={(e) => setGeocodeQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        void handleRunScopedSearch();
-                      }
-                    }}
-                    onFocus={() => {
-                      if (suggestions.length > 0) setSuggestionsOpen(true);
-                    }}
-                    placeholder="اكتب الشارع أو العنوان التفصيلي للبحث..."
-                    className="w-full h-10 bg-transparent pr-9 pl-8 text-xs text-on-surface placeholder:text-outline focus:outline-none text-right"
+                    onValueChange={setGeocodeQuery}
+                    label="إملاء عنوان البحث على الخريطة"
+                    onError={onShowToast}
                   />
-                  {(suggestLoading || regionLocating) && (
-                    <RefreshCw className="w-3.5 h-3.5 absolute left-2.5 text-primary animate-spin" />
-                  )}
                 </div>
                 <button
                   type="button"
@@ -2807,19 +2858,34 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
               <label className="text-xs font-semibold text-on-surface-variant">
                 قيمة الشحنة المطلوب تحصيلها من العميل
               </label>
-              <div className="relative flex items-center" dir="ltr">
-                <span className="absolute left-3 font-telemetry text-xs text-secondary font-bold">
-                  {activeCurrency}
-                </span>
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  step="any"
-                  min="0"
-                  placeholder="0"
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0 flex items-center" dir="ltr">
+                  <span className="absolute left-3 font-telemetry text-xs text-secondary font-bold">
+                    {activeCurrency}
+                  </span>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="any"
+                    min="0"
+                    placeholder="0"
+                    value={shipmentValue}
+                    onChange={(e) => setShipmentValue(e.target.value)}
+                    className="w-full bg-surface-container-lowest text-on-surface font-telemetry text-base font-bold rounded-lg pl-14 pr-3 py-2.5 outline-none focus:bg-surface-container-high transition-colors text-left"
+                  />
+                </div>
+                <VoiceInputButton
+                  fieldKey="create-amount"
+                  mode="number"
+                  append={false}
+                  disabled={isPrepaidSelected}
                   value={shipmentValue}
-                  onChange={(e) => setShipmentValue(e.target.value)}
-                  className="w-full bg-surface-container-lowest text-on-surface font-telemetry text-base font-bold rounded-lg pl-14 pr-3 py-2.5 outline-none focus:bg-surface-container-high transition-colors text-left"
+                  onValueChange={(val) => {
+                    setPaymentMethod('cod');
+                    setShipmentValue(val);
+                  }}
+                  label="إملاء قيمة الشحنة"
+                  onError={onShowToast}
                 />
               </div>
               {smartChips.prices.length > 0 && (
@@ -2852,13 +2918,22 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
             {/* Content & Smart Description Chips */}
             <div className="flex flex-col gap-1.5">
               <label className="text-xs font-semibold text-on-surface-variant">محتوى الشحنة (اختياري)</label>
-              <input
-                type="text"
-                value={contentDescription}
-                onChange={(e) => setContentDescription(e.target.value)}
-                placeholder="مثال: ملابس، إلكترونيات، مستحضرات تجميل..."
-                className="w-full bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors text-right"
-              />
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={contentDescription}
+                  onChange={(e) => setContentDescription(e.target.value)}
+                  placeholder="مثال: ملابس، إلكترونيات، مستحضرات تجميل..."
+                  className="flex-1 min-w-0 bg-surface-container-lowest text-on-surface text-sm rounded-lg px-3 py-2.5 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors text-right"
+                />
+                <VoiceInputButton
+                  fieldKey="create-content"
+                  value={contentDescription}
+                  onValueChange={setContentDescription}
+                  label="إملاء محتوى الشحنة"
+                  onError={onShowToast}
+                />
+              </div>
               {smartChips.contents.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                   <span className="text-[10px] text-on-surface-variant">أوصاف متكررة:</span>
@@ -2899,13 +2974,22 @@ export const CreateOrderScreen: React.FC<CreateOrderScreenProps> = ({
 
             <div className="flex flex-col gap-1.5">
               <label className="text-xs font-semibold text-on-surface-variant">ملاحظات للسائق (اختياري)</label>
-              <textarea
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="تعليمات التوصيل أو أوقات التواجد..."
-                className="w-full bg-surface-container-lowest text-on-surface text-sm rounded-lg p-3 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors resize-none text-right"
-              />
+              <div className="flex items-start gap-2">
+                <textarea
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="تعليمات التوصيل أو أوقات التواجد..."
+                  className="flex-1 min-w-0 bg-surface-container-lowest text-on-surface text-sm rounded-lg p-3 outline-none placeholder:text-on-surface-variant/40 focus:bg-surface-container-high transition-colors resize-none text-right"
+                />
+                <VoiceInputButton
+                  fieldKey="create-notes"
+                  value={notes}
+                  onValueChange={setNotes}
+                  label="إملاء ملاحظات للسائق"
+                  onError={onShowToast}
+                />
+              </div>
             </div>
           </div>
 

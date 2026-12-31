@@ -10,6 +10,7 @@ import { QuickOrderScreen } from './components/QuickOrderScreen';
 import { RegisterScreen } from './components/RegisterScreen';
 import { Shell } from './components/Shell';
 import { ShipmentsHubScreen } from './components/ShipmentsHubScreen';
+import { VoiceAssistantOverlay } from './components/VoiceInputButton';
 import { WalletAccountScreen } from './components/WalletAccountScreen';
 import { isAndroidNativePlatform } from './hooks/usePWAInstall';
 import {
@@ -553,6 +554,7 @@ export default function App() {
           </div>
         )}
         {updateModalNode}
+        <VoiceAssistantOverlay onShowToast={showToast} />
       </>
     );
   }
@@ -577,6 +579,7 @@ export default function App() {
           </div>
         )}
         {updateModalNode}
+        <VoiceAssistantOverlay onShowToast={showToast} />
       </>
     );
   }
@@ -612,6 +615,7 @@ export default function App() {
           </div>
         )}
         {updateModalNode}
+        <VoiceAssistantOverlay onShowToast={showToast} />
       </>
     );
   }
@@ -731,6 +735,7 @@ export default function App() {
       )}
     </Shell>
     {updateModalNode}
+    <VoiceAssistantOverlay onShowToast={showToast} />
     </>
   );
 }

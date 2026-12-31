@@ -34,6 +34,7 @@ import {
   formatCleanNumber,
   formatMerchantStatusLabel,
 } from '../utils/formatters';
+import { VoiceInputButton } from './VoiceInputButton';
 import { WaybillPrintModal } from './WaybillPrintModal';
 
 interface ShipmentsHubScreenProps {
@@ -223,6 +224,14 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
             <QrCode className="w-5 h-5" />
           </button>
         </div>
+        <VoiceInputButton
+          fieldKey="shipments-search"
+          append={false}
+          value={searchInput}
+          onValueChange={setSearchInput}
+          label="البحث الصوتي عن الشحنات"
+          onError={onShowToast}
+        />
         <button
           type="button"
           onClick={() => {

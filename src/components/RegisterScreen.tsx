@@ -48,6 +48,7 @@ import { smartCascadeGeocode } from '../utils/esriGeocoder';
 import { attachEsriWithOsmFallback } from '../utils/leafletTiles';
 import { createPickerPinIcon } from '../utils/mapMarkers';
 import { SafeImage } from './SafeImage';
+import { VoiceInputButton } from './VoiceInputButton';
 
 interface RegisterScreenProps {
   tenantSlug?: string;
@@ -769,16 +770,26 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                   <span>الاسم الكامل</span>
                   <span className="text-error font-bold">*</span>
                 </label>
-                <div className="relative flex items-center bg-surface-container-lowest rounded-lg focus-within:ring-2 focus-within:ring-primary/40">
-                  <input
-                    type="text"
-                    required
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 min-w-0 flex items-center bg-surface-container-lowest rounded-lg focus-within:ring-2 focus-within:ring-primary/40">
+                    <input
+                      type="text"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="الاسم الثلاثي لصاحب المتجر"
+                      className="w-full bg-transparent px-3 py-3 pl-10 text-sm text-on-surface placeholder:text-outline focus:outline-none text-right"
+                    />
+                    <User className="w-4 h-4 absolute left-3 text-on-surface-variant/60 pointer-events-none" />
+                  </div>
+                  <VoiceInputButton
+                    fieldKey="register-fullname"
+                    append={false}
                     value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="الاسم الثلاثي لصاحب المتجر"
-                    className="w-full bg-transparent px-3 py-3 pl-10 text-sm text-on-surface placeholder:text-outline focus:outline-none text-right"
+                    onValueChange={setFullName}
+                    label="إملاء الاسم الكامل"
+                    onError={onShowToast}
                   />
-                  <User className="w-4 h-4 absolute left-3 text-on-surface-variant/60 pointer-events-none" />
                 </div>
               </div>
 
@@ -788,16 +799,26 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                   <span>اسم الشركة / المتجر</span>
                   <span className="text-error font-bold">*</span>
                 </label>
-                <div className="relative flex items-center bg-surface-container-lowest rounded-lg focus-within:ring-2 focus-within:ring-primary/40">
-                  <input
-                    type="text"
-                    required
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 min-w-0 flex items-center bg-surface-container-lowest rounded-lg focus-within:ring-2 focus-within:ring-primary/40">
+                    <input
+                      type="text"
+                      required
+                      value={companyName}
+                      onChange={(e) => setCompanyName(e.target.value)}
+                      placeholder="مثال: متجر النخبة للتجارة"
+                      className="w-full bg-transparent px-3 py-3 pl-10 text-sm text-on-surface placeholder:text-outline focus:outline-none text-right"
+                    />
+                    <Store className="w-4 h-4 absolute left-3 text-on-surface-variant/60 pointer-events-none" />
+                  </div>
+                  <VoiceInputButton
+                    fieldKey="register-company"
+                    append={false}
                     value={companyName}
-                    onChange={(e) => setCompanyName(e.target.value)}
-                    placeholder="مثال: متجر النخبة للتجارة"
-                    className="w-full bg-transparent px-3 py-3 pl-10 text-sm text-on-surface placeholder:text-outline focus:outline-none text-right"
+                    onValueChange={setCompanyName}
+                    label="إملاء اسم المتجر"
+                    onError={onShowToast}
                   />
-                  <Store className="w-4 h-4 absolute left-3 text-on-surface-variant/60 pointer-events-none" />
                 </div>
               </div>
 
@@ -807,17 +828,28 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                   <span>رقم الهاتف (واتساب مفعل)</span>
                   <span className="text-error font-bold">*</span>
                 </label>
-                <div className="relative flex items-center bg-surface-container-lowest rounded-lg focus-within:ring-2 focus-within:ring-primary/40" dir="ltr">
-                  <input
-                    type="tel"
-                    required
-                    inputMode="tel"
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 min-w-0 flex items-center bg-surface-container-lowest rounded-lg focus-within:ring-2 focus-within:ring-primary/40" dir="ltr">
+                    <input
+                      type="tel"
+                      required
+                      inputMode="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="01XXXXXXXXX"
+                      className="w-full bg-transparent px-3 py-3 pr-10 text-sm font-telemetry text-on-surface placeholder:text-outline focus:outline-none text-left tracking-wider"
+                    />
+                    <Phone className="w-4 h-4 absolute right-3 text-secondary pointer-events-none" />
+                  </div>
+                  <VoiceInputButton
+                    fieldKey="register-phone"
+                    mode="phone"
+                    append={false}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="01XXXXXXXXX"
-                    className="w-full bg-transparent px-3 py-3 pr-10 text-sm font-telemetry text-on-surface placeholder:text-outline focus:outline-none text-left tracking-wider"
+                    onValueChange={setPhone}
+                    label="إملاء رقم الهاتف"
+                    onError={onShowToast}
                   />
-                  <Phone className="w-4 h-4 absolute right-3 text-secondary pointer-events-none" />
                 </div>
               </div>
 
@@ -993,14 +1025,23 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                 <span>العنوان التفصيلي للاستلام</span>
                 <span className="text-error font-bold">*</span>
               </label>
-              <textarea
-                rows={3}
-                required
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="اسم الشارع، المنطقة، رقم العقار، الدور، أو أقرب علامة مميزة..."
-                className="w-full bg-surface-container-lowest text-on-surface text-sm rounded-lg p-3 outline-none placeholder:text-outline focus:ring-2 focus:ring-primary/40 resize-none text-right"
-              />
+              <div className="flex items-start gap-2">
+                <textarea
+                  rows={3}
+                  required
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="اسم الشارع، المنطقة، رقم العقار، الدور، أو أقرب علامة مميزة..."
+                  className="flex-1 min-w-0 bg-surface-container-lowest text-on-surface text-sm rounded-lg p-3 outline-none placeholder:text-outline focus:ring-2 focus:ring-primary/40 resize-none text-right"
+                />
+                <VoiceInputButton
+                  fieldKey="register-address"
+                  value={address}
+                  onValueChange={setAddress}
+                  label="إملاء العنوان التفصيلي للاستلام"
+                  onError={onShowToast}
+                />
+              </div>
             </div>
           </section>
 
@@ -1135,24 +1176,35 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                 )}
 
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                  <div className="relative flex-1 min-w-0 flex items-center bg-surface-container-lowest rounded-lg focus-within:ring-1 focus-within:ring-primary/50">
-                    <Search className="w-4 h-4 absolute right-3 text-on-surface-variant pointer-events-none" />
-                    <input
-                      type="text"
+                  <div className="flex flex-1 min-w-0 items-center gap-1.5">
+                    <div className="relative flex-1 min-w-0 flex items-center bg-surface-container-lowest rounded-lg focus-within:ring-1 focus-within:ring-primary/50">
+                      <Search className="w-4 h-4 absolute right-3 text-on-surface-variant pointer-events-none" />
+                      <input
+                        type="text"
+                        value={searchAddressInput}
+                        onChange={(e) => setSearchAddressInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleCascadeMapSearch();
+                          }
+                        }}
+                        placeholder="اكتب الشارع أو العنوان التفصيلي للبحث..."
+                        className="w-full h-10 bg-transparent pr-9 pl-8 text-xs text-on-surface placeholder:text-outline focus:outline-none text-right"
+                      />
+                      {(searchLoading || regionLocating) && (
+                        <RefreshCw className="w-3.5 h-3.5 absolute left-2.5 text-primary animate-spin" />
+                      )}
+                    </div>
+                    <VoiceInputButton
+                      fieldKey="register-map-search"
+                      size="sm"
+                      append={false}
                       value={searchAddressInput}
-                      onChange={(e) => setSearchAddressInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          void handleCascadeMapSearch();
-                        }
-                      }}
-                      placeholder="اكتب الشارع أو العنوان التفصيلي للبحث..."
-                      className="w-full h-10 bg-transparent pr-9 pl-8 text-xs text-on-surface placeholder:text-outline focus:outline-none text-right"
+                      onValueChange={setSearchAddressInput}
+                      label="إملاء عنوان البحث على الخريطة"
+                      onError={onShowToast}
                     />
-                    {(searchLoading || regionLocating) && (
-                      <RefreshCw className="w-3.5 h-3.5 absolute left-2.5 text-primary animate-spin" />
-                    )}
                   </div>
                   <button
                     type="button"
