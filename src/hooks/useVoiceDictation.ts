@@ -1,5 +1,4 @@
 import { SpeechRecognition } from '@capacitor-community/speech-recognition';
-import type { PluginListenerHandle } from '@capacitor/core';
 import { useCallback, useEffect, useState } from 'react';
 import { isNativeCapacitorPlatform } from './usePWAInstall';
 import { normalizeDigits } from '../utils/whatsappParser';
@@ -142,7 +141,6 @@ function normalizeWordForNumber(word: string): string {
 
 export function normalizeSpokenPhone(raw: string): string {
   let working = normalizeDigits(raw || '');
-  // Apply digit words twice in case two words are adjacent
   for (let pass = 0; pass < 2; pass += 1) {
     SPOKEN_DIGIT_WORDS.forEach(([regex, digit]) => {
       working = working.replace(regex, digit);
@@ -150,7 +148,6 @@ export function normalizeSpokenPhone(raw: string): string {
   }
   const digits = working.replace(/\D+/g, '');
   if (!digits) return '';
-  // Normalize 00201xxxxxxxxx -> 01xxxxxxxxx for convenience
   if (digits.startsWith('00201') && digits.length >= 14) {
     return '0' + digits.slice(4);
   }
@@ -161,14 +158,13 @@ export function normalizeSpokenPhone(raw: string): string {
 }
 
 export function normalizeSpokenNumber(raw: string): string {
-  let normalized = normalizeDigits(raw || '')
+  const normalized = normalizeDigits(raw || '')
     .replace(/[,،]/g, '')
     .replace(/(?:جنيه|جنية|ج\.م|مصري|ريال|درهم|دولار|فقط|لا غير|تقريبا|تقريباً|حوالي)/gi, ' ')
     .trim();
 
   if (!normalized) return '';
 
-  // Direct numeric match first (handles "350", "350.00", "1250 ج")
   const directMatch = normalized.match(/\d+(?:\.\d+)?/);
   if (directMatch) {
     const num = Math.round(parseFloat(directMatch[0]));
@@ -177,7 +173,6 @@ export function normalizeSpokenNumber(raw: string): string {
     }
   }
 
-  // Fallback: parse common spoken Arabic number words (e.g. "مية وخمسين", "ألفين ومية")
   const tokens = normalized
     .split(/\s+/)
     .map(normalizeWordForNumber)
@@ -277,26 +272,38 @@ export function openAppPermissionSettings(): boolean {
 export interface VoicePermissionDeniedInfo {
   isNative: boolean;
   message: string;
+  detail?: string;
+}
+
+export interface VoiceErrorBannerInfo {
+  message: string;
+  detail?: string;
+  isPermissionError?: boolean;
+  isNative?: boolean;
 }
 
 interface VoiceGlobalState {
+  openingField: string | null;
   listeningField: string | null;
-  lastError: string | null;
+  errorBanner: VoiceErrorBannerInfo | null;
   permissionDenied: VoicePermissionDeniedInfo | null;
   interimText: string;
 }
 
 let globalState: VoiceGlobalState = {
+  openingField: null,
   listeningField: null,
-  lastError: null,
+  errorBanner: null,
   permissionDenied: null,
   interimText: '',
 };
 
 const listeners = new Set<() => void>();
 let activeWebRec: SpeechRecognitionLike | null = null;
-let activeNativeHandles: PluginListenerHandle[] = [];
+let nativePopupActive = false;
 let activeSessionId = 0;
+let lastOptions: StartVoiceOptions | null = null;
+let errorAutoDismissTimer: number | null = null;
 
 function emit() {
   listeners.forEach((fn) => fn());
@@ -307,27 +314,60 @@ function updateGlobalState(patch: Partial<VoiceGlobalState>) {
   emit();
 }
 
+function clearErrorTimer() {
+  if (errorAutoDismissTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(errorAutoDismissTimer);
+    errorAutoDismissTimer = null;
+  }
+}
+
+function extractErrorText(err: unknown): string {
+  if (!err) return '';
+  if (typeof err === 'string') return err.trim();
+  if (err instanceof Error) return (err.message || err.name || '').trim();
+  if (typeof err === 'object') {
+    const rec = err as Record<string, unknown>;
+    const raw = rec.message ?? rec.error ?? rec.errorMessage ?? rec.code;
+    if (typeof raw === 'string' || typeof raw === 'number') return String(raw).trim();
+  }
+  return String(err).trim();
+}
+
+function showTopError(info: VoiceErrorBannerInfo) {
+  clearErrorTimer();
+  updateGlobalState({
+    openingField: null,
+    listeningField: null,
+    interimText: '',
+    errorBanner: info,
+  });
+  if (typeof window !== 'undefined' && !info.isPermissionError) {
+    errorAutoDismissTimer = window.setTimeout(() => {
+      updateGlobalState({ errorBanner: null });
+      errorAutoDismissTimer = null;
+    }, 9000);
+  }
+}
+
+export function dismissVoiceErrorBanner(): void {
+  clearErrorTimer();
+  updateGlobalState({ errorBanner: null });
+}
+
 export function dismissVoicePermissionDialog(): void {
   updateGlobalState({ permissionDenied: null });
 }
 
-export function clearVoiceError(): void {
-  updateGlobalState({ lastError: null });
-}
-
-async function cleanupNativeListeners(): Promise<void> {
-  const handles = activeNativeHandles;
-  activeNativeHandles = [];
-  for (const h of handles) {
-    try {
-      await h.remove();
-    } catch {
-      // ignore
-    }
+export function retryLastVoiceAction(): void {
+  const opts = lastOptions;
+  dismissVoiceErrorBanner();
+  dismissVoicePermissionDialog();
+  if (opts) {
+    void toggleGlobalVoiceListening(opts);
   }
 }
 
-export async function stopGlobalVoiceListening(): Promise<void> {
+export function stopGlobalVoiceListening(): void {
   activeSessionId += 1;
 
   if (activeWebRec) {
@@ -340,17 +380,24 @@ export async function stopGlobalVoiceListening(): Promise<void> {
     }
   }
 
-  if (isNativeCapacitorPlatform()) {
+  // IMPORTANT: Do NOT `await SpeechRecognition.stop()`!
+  // On @capacitor-community/speech-recognition Android Java, stop() never calls call.resolve(),
+  // so awaiting it causes an infinite deadlock that freezes the button permanently.
+  if (isNativeCapacitorPlatform() && nativePopupActive) {
+    nativePopupActive = false;
     try {
-      await SpeechRecognition.stop();
+      void SpeechRecognition.stop().catch(() => {});
     } catch {
-      // ignore if not started
+      // ignore
     }
-    await cleanupNativeListeners();
   }
 
-  if (globalState.listeningField !== null || globalState.interimText !== '') {
-    updateGlobalState({ listeningField: null, interimText: '' });
+  if (
+    globalState.openingField !== null ||
+    globalState.listeningField !== null ||
+    globalState.interimText !== ''
+  ) {
+    updateGlobalState({ openingField: null, listeningField: null, interimText: '' });
   }
 }
 
@@ -364,130 +411,182 @@ export interface StartVoiceOptions {
 
 export async function toggleGlobalVoiceListening(options: StartVoiceOptions): Promise<void> {
   const { fieldKey, onTranscript, lang = 'ar-EG', prompt = 'تحدث الآن...', onError } = options;
+  lastOptions = options;
 
-  if (globalState.listeningField === fieldKey) {
-    await stopGlobalVoiceListening();
+  // Immediate tactile feedback so user knows the tap registered
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(35);
+    }
+  } catch {
+    // ignore vibration failures
+  }
+
+  if (globalState.listeningField === fieldKey || globalState.openingField === fieldKey) {
+    stopGlobalVoiceListening();
     return;
   }
 
-  await stopGlobalVoiceListening();
+  stopGlobalVoiceListening();
+  dismissVoiceErrorBanner();
   const sessionId = ++activeSessionId;
 
-  const notifyError = (msg: string) => {
-    updateGlobalState({ lastError: msg });
-    onError?.(msg);
+  const notifyError = (message: string, detail?: string, isPermissionError = false, isNative = false) => {
+    showTopError({ message, detail, isPermissionError, isNative });
+    onError?.(detail ? `${message} (${detail})` : message);
   };
 
-  // 1) Native Android / iOS via @capacitor-community/speech-recognition
+  // 1) Native Android / iOS via direct @capacitor-community/speech-recognition import
   if (isNativeCapacitorPlatform()) {
+    updateGlobalState({
+      openingField: fieldKey,
+      listeningField: null,
+      interimText: '',
+      permissionDenied: null,
+      errorBanner: null,
+    });
+
     try {
-      const avail = await SpeechRecognition.available();
-      if (!avail?.available) {
+      // Step 1: Check and request RECORD_AUDIO permission explicitly on tap
+      let permState: string | undefined;
+      try {
+        const current = await SpeechRecognition.checkPermissions();
+        permState = current?.speechRecognition;
+      } catch (permCheckErr) {
+        const checkMsg = extractErrorText(permCheckErr);
         notifyError(
-          'خدمة التعرف الصوتي غير متاحة على هذا الجهاز (تأكد من تفعيل خدمات Google الصوتية)'
+          'تعذر فحص صلاحية الميكروفون على هذا الجهاز',
+          checkMsg || undefined,
+          false,
+          true
         );
-        return;
-      }
-
-      let perm = await SpeechRecognition.checkPermissions();
-      if (perm.speechRecognition !== 'granted') {
-        perm = await SpeechRecognition.requestPermissions();
-      }
-
-      if (perm.speechRecognition !== 'granted') {
-        updateGlobalState({
-          listeningField: null,
-          interimText: '',
-          permissionDenied: {
-            isNative: true,
-            message:
-              'تم رفض صلاحية الميكروفون. لاستخدام الإملاء الصوتي، يرجى فتح إعدادات التطبيق وتفعيل إذن الميكروفون ثم المحاولة مرة أخرى.',
-          },
-        });
         return;
       }
 
       if (sessionId !== activeSessionId) return;
 
-      updateGlobalState({ listeningField: fieldKey, interimText: '', lastError: null, permissionDenied: null });
-
-      let receivedAny = false;
-      const partialHandle = await SpeechRecognition.addListener('partialResults', (data) => {
-        if (sessionId !== activeSessionId) return;
-        const first = data?.matches?.find((m) => Boolean(m && m.trim()))?.trim();
-        if (first) {
-          receivedAny = true;
-          updateGlobalState({ interimText: first });
-          onTranscript(first);
-        }
-      });
-
-      const stateHandle = await SpeechRecognition.addListener('listeningState', (data) => {
-        if (sessionId !== activeSessionId) return;
-        if (data?.status === 'stopped') {
-          void cleanupNativeListeners();
-          updateGlobalState({ listeningField: null, interimText: '' });
-        }
-      });
-
-      activeNativeHandles = [partialHandle, stateHandle];
-
-      try {
-        const result = await SpeechRecognition.start({
-          language: lang,
-          maxResults: 3,
-          prompt,
-          partialResults: true,
-          popup: false,
-        });
-        if (sessionId !== activeSessionId) return;
-        const match = result?.matches?.find((m) => Boolean(m && m.trim()))?.trim();
-        if (match && !receivedAny) {
-          onTranscript(match);
-        }
-      } catch (startErr) {
-        if (sessionId !== activeSessionId) return;
-        const errMsg = startErr instanceof Error ? startErr.message.toLowerCase() : String(startErr).toLowerCase();
-        if (errMsg.includes('permission') || errMsg.includes('denied')) {
-          await cleanupNativeListeners();
+      if (permState !== 'granted') {
+        try {
+          const requested = await SpeechRecognition.requestPermissions();
+          permState = requested?.speechRecognition;
+        } catch (permReqErr) {
+          const reqMsg = extractErrorText(permReqErr);
           updateGlobalState({
+            openingField: null,
             listeningField: null,
-            interimText: '',
             permissionDenied: {
               isNative: true,
               message:
-                'يرجى السماح بصلاحية الميكروفون من إعدادات التطبيق لاستخدام الإملاء الصوتي.',
+                'تعذر طلب صلاحية الميكروفون تلقائياً. افتح إعدادات التطبيق وفعّل إذن الميكروفون ثم أعد المحاولة.',
+              detail: reqMsg || undefined,
             },
           });
+          notifyError(
+            'صلاحية الميكروفون مطلوبة للإملاء الصوتي',
+            reqMsg || undefined,
+            true,
+            true
+          );
           return;
         }
-        // Fallback: try Android popup speech dialog if inline recognizer fails on OEM devices
-        try {
-          const popupRes = await SpeechRecognition.start({
-            language: lang,
-            maxResults: 3,
-            prompt,
-            partialResults: false,
-            popup: true,
-          });
-          if (sessionId !== activeSessionId) return;
-          const match = popupRes?.matches?.find((m) => Boolean(m && m.trim()))?.trim();
-          if (match) {
-            onTranscript(match);
-          }
-          await cleanupNativeListeners();
-          updateGlobalState({ listeningField: null, interimText: '' });
-        } catch {
-          await cleanupNativeListeners();
-          updateGlobalState({ listeningField: null, interimText: '' });
-          notifyError('تعذر تشغيل الإملاء الصوتي — تأكد من وضوح الصوت أو اتصال الإنترنت');
-        }
+      }
+
+      if (sessionId !== activeSessionId) return;
+
+      if (permState !== 'granted') {
+        updateGlobalState({
+          openingField: null,
+          listeningField: null,
+          interimText: '',
+          permissionDenied: {
+            isNative: true,
+            message:
+              'تم رفض صلاحية الميكروفون. لاستخدام الإملاء الصوتي، افتح إعدادات التطبيق وفعّل إذن الميكروفون ثم عد للمحاولة.',
+          },
+        });
+        notifyError(
+          'تم رفض صلاحية الميكروفون — افتح إعدادات التطبيق لتفعيلها',
+          undefined,
+          true,
+          true
+        );
+        return;
+      }
+
+      // Step 2: Launch Google's official speech popup directly (do NOT gate silently behind available()).
+      // popup: true + partialResults: false shows Google's mic dialog with beep & waveform on all Android OEMs.
+      updateGlobalState({
+        openingField: null,
+        listeningField: fieldKey,
+        interimText: 'جاري فتح نافذة الميكروفون...',
+      });
+      nativePopupActive = true;
+
+      const result = await SpeechRecognition.start({
+        language: lang,
+        maxResults: 3,
+        prompt,
+        partialResults: false,
+        popup: true,
+      });
+
+      nativePopupActive = false;
+      if (sessionId !== activeSessionId) return;
+
+      const match = result?.matches?.find((m) => Boolean(m && m.trim()))?.trim();
+      updateGlobalState({ openingField: null, listeningField: null, interimText: '' });
+
+      if (match) {
+        onTranscript(match);
+      } else {
+        notifyError('لم يتم التقاط صوت واضح — اضغط إعادة المحاولة وتحدث بالقرب من الميكروفون', undefined, false, true);
       }
       return;
-    } catch {
-      await cleanupNativeListeners();
-      updateGlobalState({ listeningField: null, interimText: '' });
-      notifyError('تعذر طلب صلاحية الميكروفون أو بدء التعرف الصوتي');
+    } catch (startErr) {
+      nativePopupActive = false;
+      if (sessionId !== activeSessionId) return;
+
+      const rawDetail = extractErrorText(startErr);
+      const lower = rawDetail.toLowerCase();
+
+      // Android Activity.RESULT_CANCELED === "0" (user closed popup intentionally)
+      if (rawDetail === '0' || lower === 'canceled' || lower === 'cancelled' || lower.includes('user cancelled')) {
+        updateGlobalState({ openingField: null, listeningField: null, interimText: '' });
+        return;
+      }
+
+      if (lower.includes('permission') || lower.includes('denied') || lower.includes('missing')) {
+        updateGlobalState({
+          openingField: null,
+          listeningField: null,
+          interimText: '',
+          permissionDenied: {
+            isNative: true,
+            message:
+              'يرجى السماح بصلاحية الميكروفون من إعدادات التطبيق لتفعيل الإملاء الصوتي.',
+            detail: rawDetail || undefined,
+          },
+        });
+        notifyError('صلاحية الميكروفون مرفوضة أو ناقصة', rawDetail || undefined, true, true);
+        return;
+      }
+
+      if (lower.includes('not available') || lower.includes('unavailable') || lower.includes('no activity')) {
+        notifyError(
+          'خدمة التعرف الصوتي من Google غير مفعلة أو غير مثبتة على هذا الهاتف. تأكد من تفعيل تطبيق Google / Speech Services.',
+          rawDetail || undefined,
+          false,
+          true
+        );
+        return;
+      }
+
+      notifyError(
+        'تعذر تشغيل الإملاء الصوتي على الهاتف — حاول مرة أخرى',
+        rawDetail || undefined,
+        false,
+        true
+      );
       return;
     }
   }
@@ -495,7 +594,7 @@ export async function toggleGlobalVoiceListening(options: StartVoiceOptions): Pr
   // 2) Web Browser Fallback via SpeechRecognition / webkitSpeechRecognition
   const Ctor = getSpeechRecognitionCtor();
   if (!Ctor) {
-    notifyError('المتصفح الحالي لا يدعم الإملاء الصوتي المباشر — يمكنك التحدث داخل تطبيق أندرويد');
+    notifyError('المتصفح الحالي لا يدعم الإملاء الصوتي المباشر', undefined, false, false);
     return;
   }
 
@@ -523,41 +622,47 @@ export async function toggleGlobalVoiceListening(options: StartVoiceOptions): Pr
     rec.onerror = (ev) => {
       if (sessionId !== activeSessionId) return;
       const errCode = ev?.error || '';
+      activeWebRec = null;
       if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
         updateGlobalState({
+          openingField: null,
           listeningField: null,
           interimText: '',
           permissionDenied: {
             isNative: false,
             message:
               'يرجى السماح بصلاحية الميكروفون من إعدادات المتصفح (أيقونة القفل بجانب العنوان) لتفعيل الإملاء الصوتي.',
+            detail: errCode,
           },
         });
+        notifyError('تم رفض صلاحية الميكروفون في المتصفح', errCode, true, false);
       } else if (errCode === 'no-speech') {
-        notifyError('لم يتم التقاط صوت واضح — حاول مرة أخرى');
-        updateGlobalState({ listeningField: null, interimText: '' });
+        notifyError('لم يتم التقاط صوت واضح — حاول مرة أخرى', errCode, false, false);
       } else if (errCode && errCode !== 'aborted') {
-        notifyError('تعذر تشغيل الإملاء الصوتي حالياً');
-        updateGlobalState({ listeningField: null, interimText: '' });
+        notifyError('تعذر تشغيل الإملاء الصوتي حالياً', errCode, false, false);
       } else {
-        updateGlobalState({ listeningField: null, interimText: '' });
+        updateGlobalState({ openingField: null, listeningField: null, interimText: '' });
       }
-      activeWebRec = null;
     };
 
     rec.onend = () => {
       if (sessionId !== activeSessionId) return;
       activeWebRec = null;
-      updateGlobalState({ listeningField: null, interimText: '' });
+      updateGlobalState({ openingField: null, listeningField: null, interimText: '' });
     };
 
     activeWebRec = rec;
-    updateGlobalState({ listeningField: fieldKey, interimText: '', lastError: null, permissionDenied: null });
+    updateGlobalState({
+      openingField: null,
+      listeningField: fieldKey,
+      interimText: '',
+      errorBanner: null,
+      permissionDenied: null,
+    });
     rec.start();
-  } catch {
+  } catch (webErr) {
     activeWebRec = null;
-    updateGlobalState({ listeningField: null, interimText: '' });
-    notifyError('تعذر بدء تسجيل الصوت');
+    notifyError('تعذر بدء تسجيل الصوت', extractErrorText(webErr) || undefined, false, false);
   }
 }
 
@@ -582,7 +687,7 @@ export function useVoiceDictation(onError?: (message: string) => void) {
   );
 
   const stopListening = useCallback(() => {
-    void stopGlobalVoiceListening();
+    stopGlobalVoiceListening();
   }, []);
 
   const toggleListening = useCallback(
@@ -599,12 +704,16 @@ export function useVoiceDictation(onError?: (message: string) => void) {
 
   return {
     supported,
+    openingField: state.openingField,
     listeningField: state.listeningField,
     interimText: state.interimText,
+    errorBanner: state.errorBanner,
     permissionDenied: state.permissionDenied,
     toggleListening,
     stopListening,
+    dismissErrorBanner: dismissVoiceErrorBanner,
     dismissPermissionDialog: dismissVoicePermissionDialog,
+    retryLastVoiceAction,
     openAppSettings: openAppPermissionSettings,
   };
 }

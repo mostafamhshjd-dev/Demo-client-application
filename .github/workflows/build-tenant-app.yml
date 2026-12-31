@@ -623,9 +623,47 @@ jobs:
             if (missing.length > 0) {
               const block = missing.map((p) => `    <uses-permission android:name="${p}" />`).join('\n');
               manifest = manifest.replace('</manifest>', `${block}\n</manifest>`);
-              fs.writeFileSync(manifestPath, manifest, 'utf8');
               console.log(`Added missing permissions: ${missing.join(', ')}`);
             }
+
+            // Ensure <queries> declares both RecognitionService & RECOGNIZE_SPEECH for Android 11+
+            const requiredActions = [
+              'android.speech.RecognitionService',
+              'android.speech.action.RECOGNIZE_SPEECH',
+            ];
+            const missingActions = requiredActions.filter(
+              (a) => !manifest.includes(`android:name="${a}"`)
+            );
+            if (missingActions.length > 0) {
+              const intentsXml = missingActions
+                .map((a) => `        <intent>\n            <action android:name="${a}" />\n        </intent>`)
+                .join('\n');
+              if (manifest.includes('</queries>')) {
+                manifest = manifest.replace('</queries>', `${intentsXml}\n    </queries>`);
+              } else {
+                manifest = manifest.replace(
+                  '</manifest>',
+                  `    <queries>\n${intentsXml}\n    </queries>\n</manifest>`
+                );
+              }
+              console.log(`Added missing <queries> speech intents: ${missingActions.join(', ')}`);
+            }
+            fs.writeFileSync(manifestPath, manifest, 'utf8');
+          }
+
+          // 3b. Ensure ProGuard keep rules preserve Capacitor & SpeechRecognition plugin classes
+          const proguardPath = path.join('android', 'app', 'proguard-rules.pro');
+          const requiredKeepRules = [
+            '-keep class com.getcapacitor.** { *; }',
+            '-keep class com.getcapacitor.community.speechrecognition.** { *; }',
+          ];
+          let proguard = fs.existsSync(proguardPath) ? fs.readFileSync(proguardPath, 'utf8') : '';
+          const missingRules = requiredKeepRules.filter((rule) => !proguard.includes(rule));
+          if (missingRules.length > 0) {
+            const sep = proguard && !proguard.endsWith('\n') ? '\n' : '';
+            proguard += `${sep}\n# Capacitor & SpeechRecognition keep rules\n${missingRules.join('\n')}\n`;
+            fs.writeFileSync(proguardPath, proguard, 'utf8');
+            console.log(`Updated ${proguardPath} with Capacitor & SpeechRecognition keep rules.`);
           }
 
           // 4. Inject lightweight AndroidBridge.openAppSettings() into MainActivity for permanently denied mic permission
