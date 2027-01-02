@@ -1,5 +1,6 @@
 import {
   CheckCheck,
+  FileSpreadsheet,
   LayoutDashboard,
   Map,
   Navigation,
@@ -39,10 +40,12 @@ const NAV_ITEMS: {
   id: RouteId;
   label: string;
   Icon: React.ComponentType<{ className?: string }>;
+  desktopOnly?: boolean;
 }[] = [
   { id: 'merchant-dashboard', label: 'الرئيسية', Icon: LayoutDashboard },
   { id: 'shipments-hub', label: 'الشحنات', Icon: Package },
   { id: 'create-dispatch-order', label: 'شحنة جديدة', Icon: PlusSquare },
+  { id: 'bulk-import', label: 'استيراد شيت', Icon: FileSpreadsheet, desktopOnly: true },
   { id: 'live-fleet-map', label: 'الخريطة', Icon: Map },
   { id: 'merchant-wallet-account', label: 'المالية', Icon: Wallet },
 ];
@@ -267,6 +270,14 @@ export const Shell: React.FC<ShellProps> = ({
             )}
             <button
               type="button"
+              onClick={() => onNavigate('bulk-import')}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high border border-secondary/30 text-secondary text-xs font-bold transition-colors whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>استيراد شيت</span>
+            </button>
+            <button
+              type="button"
               onClick={() => onNavigate(primaryCreateRoute)}
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-secondary text-on-secondary text-xs font-bold hover:opacity-95 transition-opacity whitespace-nowrap"
             >
@@ -287,7 +298,7 @@ export const Shell: React.FC<ShellProps> = ({
         className="lg:hidden fixed bottom-0 inset-x-0 z-40 pb-safe bg-surface-container-lowest/95 shadow-[0_-2px_16px_rgba(0,0,0,0.4)] border-t border-outline-variant/10"
       >
         <div className={`grid ${liveMapEnabled ? 'grid-cols-5' : 'grid-cols-4'} items-center h-16 px-1`}>
-          {visibleNavItems.map((item) => {
+          {visibleNavItems.filter((item) => !item.desktopOnly).map((item) => {
             const isActive =
               activeRoute === item.id ||
               (quickDispatchActive &&

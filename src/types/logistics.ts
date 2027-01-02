@@ -3,6 +3,7 @@ export type RouteId =
   | 'shipments-hub'
   | 'create-dispatch-order'
   | 'quick-order'
+  | 'bulk-import'
   | 'live-fleet-map'
   | 'merchant-wallet-account'
   | 'shipment-live-tracking'
@@ -443,3 +444,120 @@ export interface BatchStatusResponse {
   message?: string;
 }
 
+/* ==================== Smart Bulk Shipment Import ==================== */
+
+export interface ImportSheetInfo {
+  index: number;
+  name: string;
+  rowCount?: number;
+}
+
+export interface ImportFieldOption {
+  key: string;
+  label: string;
+  required?: boolean;
+}
+
+export interface ImportPreviewResponse {
+  stageToken: string;
+  format: string;
+  sheets: ImportSheetInfo[];
+  activeSheetIndex: number;
+  headers: string[];
+  sampleRows: Array<Record<string, string> | string[]>;
+  suggestedMap: Record<string, string>;
+  fieldOptions: ImportFieldOption[];
+  totalRows: number;
+  isSingleMap: boolean;
+  message?: string;
+}
+
+export interface ImportGeoOption {
+  id: string;
+  name: string;
+  governorateId?: string;
+  areaId?: string;
+  shippingFee?: number;
+}
+
+export interface ImportReferences {
+  governorates: ImportGeoOption[];
+  areas: ImportGeoOption[];
+  neighborhoods: ImportGeoOption[];
+  neighborhoodsByArea: Record<string, ImportGeoOption[]>;
+}
+
+export type ImportRowStatus = 'valid' | 'warning' | 'error' | 'skipped';
+
+export interface ImportBatchRow {
+  rowIndex: number;
+  status: ImportRowStatus;
+  receiverName: string;
+  receiverPhone: string;
+  codAmount: number;
+  shippingFee: number;
+  address: string;
+  notes: string;
+  contentDescription: string;
+  quantity: number;
+  paymentMethod: string;
+  governorateId: string;
+  governorateName: string;
+  areaId: string;
+  areaName: string;
+  neighborhoodId: string;
+  neighborhoodName: string;
+  originalGeoText?: string;
+  originalGovernorateText?: string;
+  originalAreaText?: string;
+  originalNeighborhoodText?: string;
+  geoConfidence?: string;
+  geoMatchSource?: string;
+  isGeoAutoCorrected: boolean;
+  warnings: string[];
+  errors: string[];
+  deleted?: boolean;
+  raw?: Record<string, unknown>;
+}
+
+export interface ImportBuildBatchResponse {
+  batchId?: string;
+  batchToken: string;
+  status?: string;
+  totalRows: number;
+  validRows: number;
+  warningRows: number;
+  errorRows: number;
+  geoAutoCorrectedCount: number;
+  rows: ImportBatchRow[];
+  references: ImportReferences;
+  isSingleMap: boolean;
+  currencySymbol?: string;
+  message?: string;
+}
+
+export interface ImportBatchSummary {
+  batchId?: string;
+  batchToken: string;
+  status: string;
+  statusLabel?: string;
+  sourceName?: string;
+  format?: string;
+  totalRows: number;
+  validRows: number;
+  warningRows: number;
+  errorRows: number;
+  importedCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ImportConfirmResult {
+  batchId?: string;
+  batchToken?: string;
+  importedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  trackingNumbers: string[];
+  message: string;
+}

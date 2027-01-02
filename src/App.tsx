@@ -2,6 +2,7 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { CheckCheck } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppUpdateModal } from './components/AppUpdateModal';
+import { BulkImportScreen } from './components/BulkImportScreen';
 import { CreateOrderScreen } from './components/CreateOrderScreen';
 import { DashboardScreen } from './components/DashboardScreen';
 import { LiveFleetMapScreen } from './components/LiveFleetMapScreen';
@@ -683,6 +684,16 @@ export default function App() {
           branding={tenantBranding}
           onOpenFullForm={() => navigateTo('create-dispatch-order')}
           onOrdersSubmitted={() => void loadDashboardAndProfile()}
+          onShowToast={showToast}
+        />
+      )}
+
+      {activeRoute === 'bulk-import' && (
+        <BulkImportScreen
+          currencySymbol={activeCurrency}
+          branchMode={effectiveBranchMode}
+          onImportCompleted={() => void loadDashboardAndProfile()}
+          onNavigate={navigateTo}
           onShowToast={showToast}
         />
       )}

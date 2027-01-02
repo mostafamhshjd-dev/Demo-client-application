@@ -13,6 +13,16 @@ import {
   GeocodeSearchResponse,
   GeocodeSearchResult,
   GovernorateOption,
+  ImportBatchRow,
+  ImportBatchSummary,
+  ImportBuildBatchResponse,
+  ImportConfirmResult,
+  ImportFieldOption,
+  ImportGeoOption,
+  ImportPreviewResponse,
+  ImportReferences,
+  ImportRowStatus,
+  ImportSheetInfo,
   IntakeType,
   InvoiceDetail,
   InvoiceSummary,
@@ -459,11 +469,12 @@ async function apiRequest<T = Record<string, unknown>>(
     method?: 'GET' | 'POST';
     params?: Record<string, string | number | undefined | null>;
     body?: Record<string, unknown>;
+    formData?: FormData;
     skipAuth?: boolean;
     signal?: AbortSignal;
   } = {}
 ): Promise<T> {
-  const { method = 'GET', params, body, skipAuth = false, signal } = options;
+  const { method = 'GET', params, body, formData, skipAuth = false, signal } = options;
   const token = getStoredToken();
   const explicitTenantParam =
     typeof params?.c === 'string' && params.c.trim() ? params.c.trim() : '';
@@ -473,7 +484,7 @@ async function apiRequest<T = Record<string, unknown>>(
     Accept: 'application/json',
   };
 
-  if (method === 'POST') {
+  if (method === 'POST' && !formData) {
     headers['Content-Type'] = 'application/json';
   }
 
@@ -497,7 +508,10 @@ async function apiRequest<T = Record<string, unknown>>(
     response = await fetch(url, {
       method,
       headers,
-      body: method === 'POST' && body ? JSON.stringify(body) : undefined,
+      body:
+        method === 'POST'
+          ? formData ?? (body ? JSON.stringify(body) : undefined)
+          : undefined,
       credentials: 'omit',
       cache: 'no-store',
       signal,
@@ -4104,3 +4118,638 @@ export async function fetchBatchStatus(
   };
 }
 
+/* ==================== Smart Bulk Shipment Import API ==================== */
+
+const DEFAULT_IMPORT_FIELD_OPTIONS: ImportFieldOption[] = [
+  { key: 'receiver_name', label: 'اسم المستلم', required: true },
+  { key: 'receiver_phone', label: 'رقم الهاتف', required: true },
+  { key: 'cod_amount', label: 'قيمة التحصيل (COD)' },
+  { key: 'governorate', label: 'المحافظة' },
+  { key: 'area', label: 'المنطقة / المدينة' },
+  { key: 'neighborhood', label: 'الحي' },
+  { key: 'address', label: 'العنوان التفصيلي' },
+  { key: 'content_description', label: 'محتوى الشحنة' },
+  { key: 'quantity', label: 'العدد / الكمية' },
+  { key: 'notes', label: 'ملاحظات' },
+  { key: 'payment_method', label: 'طريقة الدفع' },
+];
+
+function unwrapApiData(res: Record<string, unknown>): Record<string, unknown> {
+  if (res.data && typeof res.data === 'object' && !Array.isArray(res.data)) {
+    return res.data as Record<string, unknown>;
+  }
+  return res;
+}
+
+function normalizeStringArrayList(raw: unknown): string[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => {
+        if (typeof item === 'string') return item.trim();
+        if (item && typeof item === 'object') {
+          const obj = item as Record<string, unknown>;
+          return str(obj.message ?? obj.msg ?? obj.text ?? obj.label ?? obj.error ?? '');
+        }
+        return '';
+      })
+      .filter(Boolean);
+  }
+  if (typeof raw === 'string' && raw.trim()) return [raw.trim()];
+  if (typeof raw === 'object') {
+    return Object.values(raw as Record<string, unknown>)
+      .flatMap((v) => normalizeStringArrayList(v));
+  }
+  return [];
+}
+
+function normalizeImportGeoList(
+  raw: unknown,
+  parentKey?: 'governorate' | 'area'
+): ImportGeoOption[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item): ImportGeoOption | null => {
+      if (!item || typeof item !== 'object') return null;
+      const obj = item as Record<string, unknown>;
+      const id = str(obj.id ?? obj.value ?? obj.code ?? '').trim();
+      const name = str(obj.name ?? obj.label ?? obj.title ?? obj.name_ar ?? '').trim();
+      if (!id && !name) return null;
+      const option: ImportGeoOption = {
+        id: id || name,
+        name: name || id,
+      };
+      if (parentKey === 'governorate') {
+        const gid = nonEmptyStr(obj.governorate_id, obj.governorateId, obj.gov_id, obj.parent_id);
+        if (gid) option.governorateId = gid;
+      }
+      if (parentKey === 'area') {
+        const aid = nonEmptyStr(obj.area_id, obj.areaId, obj.city_id, obj.parent_id);
+        if (aid) option.areaId = aid;
+        const gid = nonEmptyStr(obj.governorate_id, obj.governorateId, obj.gov_id);
+        if (gid) option.governorateId = gid;
+      }
+      const fee = firstDefinedNum(obj.shipping_fee, obj.shippingFee, obj.price, obj.fee);
+      if (fee !== undefined) option.shippingFee = fee;
+      return option;
+    })
+    .filter((x): x is ImportGeoOption => x !== null);
+}
+
+function normalizeImportReferences(rawRefs: unknown): ImportReferences {
+  const empty: ImportReferences = {
+    governorates: [],
+    areas: [],
+    neighborhoods: [],
+    neighborhoodsByArea: {},
+  };
+  if (!rawRefs || typeof rawRefs !== 'object' || Array.isArray(rawRefs)) return empty;
+  const refs = rawRefs as Record<string, unknown>;
+
+  const governorates = normalizeImportGeoList(
+    refs.governorates ?? refs.govs ?? refs.governorate_list
+  );
+  const areas = normalizeImportGeoList(
+    refs.areas ?? refs.cities ?? refs.area_list ?? refs.districts,
+    'governorate'
+  );
+  const neighborhoods = normalizeImportGeoList(
+    refs.neighborhoods ?? refs.neighborhood_list ?? refs.sub_areas ?? refs.zones,
+    'area'
+  );
+
+  const neighborhoodsByArea: Record<string, ImportGeoOption[]> = {};
+  const rawByArea =
+    refs.neighborhoods_by_area ?? refs.neighborhoodsByArea ?? refs.area_neighborhoods;
+  if (rawByArea && typeof rawByArea === 'object' && !Array.isArray(rawByArea)) {
+    Object.entries(rawByArea as Record<string, unknown>).forEach(([areaId, list]) => {
+      neighborhoodsByArea[String(areaId)] = normalizeImportGeoList(list, 'area').map((n) => ({
+        ...n,
+        areaId: n.areaId || String(areaId),
+      }));
+    });
+  }
+
+  // Also backfill neighborhoodsByArea from flat neighborhoods list if not already populated
+  if (Object.keys(neighborhoodsByArea).length === 0 && neighborhoods.length > 0) {
+    neighborhoods.forEach((nb) => {
+      if (!nb.areaId) return;
+      if (!neighborhoodsByArea[nb.areaId]) neighborhoodsByArea[nb.areaId] = [];
+      neighborhoodsByArea[nb.areaId].push(nb);
+    });
+  }
+
+  return {
+    governorates,
+    areas,
+    neighborhoods,
+    neighborhoodsByArea,
+  };
+}
+
+function normalizeImportRowStatus(
+  rawStatus: unknown,
+  errors: string[],
+  warnings: string[]
+): ImportRowStatus {
+  const s = str(rawStatus).trim().toLowerCase();
+  if (['error', 'invalid', 'failed', 'خطأ', 'مرفوض'].includes(s)) return 'error';
+  if (['warning', 'warn', 'needs_review', 'review', 'fuzzy', 'تحذير'].includes(s)) return 'warning';
+  if (['skipped', 'deleted', 'removed', 'ignored', 'محذوف'].includes(s)) return 'skipped';
+  if (['valid', 'ok', 'ready', 'success', 'جاهز'].includes(s)) return 'valid';
+  if (errors.length > 0) return 'error';
+  if (warnings.length > 0) return 'warning';
+  return 'valid';
+}
+
+function mapImportBatchRow(raw: unknown, fallbackIndex: number): ImportBatchRow | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const dataObj =
+    obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data)
+      ? (obj.data as Record<string, unknown>)
+      : obj.normalized && typeof obj.normalized === 'object' && !Array.isArray(obj.normalized)
+      ? (obj.normalized as Record<string, unknown>)
+      : null;
+  const src = (key: string, ...alts: string[]): unknown => {
+    for (const k of [key, ...alts]) {
+      if (obj[k] !== undefined && obj[k] !== null && String(obj[k]) !== '') return obj[k];
+      if (dataObj && dataObj[k] !== undefined && dataObj[k] !== null && String(dataObj[k]) !== '') {
+        return dataObj[k];
+      }
+    }
+    return undefined;
+  };
+
+  const errors = normalizeStringArrayList(obj.errors ?? obj.error ?? obj.validation_errors);
+  const warnings = normalizeStringArrayList(obj.warnings ?? obj.warning ?? obj.notes_warnings);
+
+  const deleted = boolVal(obj.deleted ?? obj.is_deleted ?? obj.removed ?? obj.skip) === true;
+  const status = deleted
+    ? 'skipped'
+    : normalizeImportRowStatus(obj.status ?? obj.row_status ?? obj.validation_status, errors, warnings);
+
+  const geoConfidence = nonEmptyStr(
+    obj.geo_confidence,
+    obj.geoConfidence,
+    dataObj?.geo_confidence,
+    dataObj?.geoConfidence
+  )?.toLowerCase();
+  const geoMatchSource = nonEmptyStr(
+    obj.geo_match_source,
+    obj.geoMatchSource,
+    dataObj?.geo_match_source,
+    dataObj?.geoMatchSource
+  )?.toLowerCase();
+  const originalGeoText = nonEmptyStr(
+    obj.original_geo_text,
+    obj.originalGeoText,
+    obj.raw_geo_text,
+    obj.geo_original,
+    obj.area_original,
+    obj.original_area,
+    dataObj?.original_geo_text
+  );
+  const originalGovernorateText = nonEmptyStr(
+    obj.original_governorate,
+    obj.original_governorate_name,
+    obj.raw_governorate,
+    obj.governorate_original
+  );
+  const originalAreaText = nonEmptyStr(
+    obj.original_area,
+    obj.original_area_name,
+    obj.raw_area,
+    obj.area_original
+  );
+  const originalNeighborhoodText = nonEmptyStr(
+    obj.original_neighborhood,
+    obj.original_neighborhood_name,
+    obj.raw_neighborhood,
+    obj.neighborhood_original
+  );
+
+  const isGeoAutoCorrected =
+    boolVal(obj.geo_auto_corrected ?? obj.geoAutoCorrected ?? obj.auto_corrected) === true ||
+    geoConfidence === 'fuzzy' ||
+    geoMatchSource === 'address';
+
+  const rowIndex = Math.round(
+    num(obj.row_index ?? obj.rowIndex ?? obj.index ?? obj.row_number ?? obj.line, fallbackIndex)
+  );
+
+  return {
+    rowIndex,
+    status,
+    receiverName: str(src('receiver_name', 'customer_name', 'receiverName', 'name')).trim(),
+    receiverPhone: str(src('receiver_phone', 'customer_phone', 'receiverPhone', 'phone')).trim(),
+    codAmount: Math.max(0, num(src('cod_amount', 'codAmount', 'cod', 'amount', 'price'), 0)),
+    shippingFee: Math.max(
+      0,
+      num(src('shipping_fee', 'shippingFee', 'shipping_price', 'delivery_fee', 'fee'), 0)
+    ),
+    address: str(src('address', 'full_address', 'street_address', 'receiver_address')).trim(),
+    notes: str(src('notes', 'note', 'merchant_notes')).trim(),
+    contentDescription: str(
+      src('content_description', 'contentDescription', 'product', 'items', 'description')
+    ).trim(),
+    quantity: Math.max(1, Math.round(num(src('quantity', 'pieces', 'qty'), 1))),
+    paymentMethod: str(src('payment_method', 'paymentMethod', 'payment_mode'), 'cod').trim() || 'cod',
+    governorateId: str(src('governorate_id', 'governorateId', 'gov_id')).trim(),
+    governorateName: str(src('governorate_name', 'governorateName', 'governorate')).trim(),
+    areaId: str(src('area_id', 'areaId', 'city_id')).trim(),
+    areaName: str(src('area_name', 'areaName', 'area', 'city')).trim(),
+    neighborhoodId: str(src('neighborhood_id', 'neighborhoodId', 'sub_area_id')).trim(),
+    neighborhoodName: str(src('neighborhood_name', 'neighborhoodName', 'neighborhood')).trim(),
+    originalGeoText,
+    originalGovernorateText,
+    originalAreaText,
+    originalNeighborhoodText,
+    geoConfidence,
+    geoMatchSource,
+    isGeoAutoCorrected,
+    warnings,
+    errors,
+    deleted,
+    raw: obj,
+  };
+}
+
+function normalizeImportPreviewResponse(
+  res: Record<string, unknown>,
+  fallbackSingleMap: boolean
+): ImportPreviewResponse {
+  const data = unwrapApiData(res);
+  const rawSheets = Array.isArray(data.sheets ?? res.sheets)
+    ? ((data.sheets ?? res.sheets) as unknown[])
+    : [];
+  const sheets: ImportSheetInfo[] = rawSheets.map((item, idx) => {
+    if (typeof item === 'string') return { index: idx, name: item };
+    const s = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    return {
+      index: Math.round(num(s.index ?? s.sheet_index, idx)),
+      name: str(s.name ?? s.title ?? `ورقة ${idx + 1}`).trim() || `ورقة ${idx + 1}`,
+      rowCount: firstDefinedNum(s.row_count, s.rows_count, s.total_rows, s.rowCount),
+    };
+  });
+
+  const rawHeaders = Array.isArray(data.headers ?? res.headers)
+    ? ((data.headers ?? res.headers) as unknown[])
+    : [];
+  const headers = rawHeaders.map((h, i) => str(h, `عمود ${i + 1}`).trim() || `عمود ${i + 1}`);
+
+  const rawSamples = Array.isArray(data.sample_rows ?? res.sample_rows ?? data.samples)
+    ? ((data.sample_rows ?? res.sample_rows ?? data.samples) as unknown[])
+    : [];
+  const sampleRows = rawSamples.map((r) => {
+    if (Array.isArray(r)) return r.map((cell) => str(cell));
+    if (r && typeof r === 'object') {
+      const mapped: Record<string, string> = {};
+      Object.entries(r as Record<string, unknown>).forEach(([k, v]) => {
+        mapped[k] = str(v);
+      });
+      return mapped;
+    }
+    return [str(r)];
+  });
+
+  const rawSuggested =
+    (data.suggested_map ?? res.suggested_map ?? data.suggestedMap) as
+      | Record<string, unknown>
+      | undefined;
+  const suggestedMap: Record<string, string> = {};
+  if (rawSuggested && typeof rawSuggested === 'object' && !Array.isArray(rawSuggested)) {
+    Object.entries(rawSuggested).forEach(([k, v]) => {
+      if (v !== null && v !== undefined && String(v).trim() !== '') {
+        suggestedMap[k] = String(v);
+      }
+    });
+  }
+
+  const rawFields = data.field_options ?? res.field_options ?? data.fieldOptions;
+  let fieldOptions: ImportFieldOption[] = [];
+  if (Array.isArray(rawFields)) {
+    fieldOptions = rawFields
+      .map((f): ImportFieldOption | null => {
+        if (!f || typeof f !== 'object') return null;
+        const obj = f as Record<string, unknown>;
+        const key = str(obj.key ?? obj.field ?? obj.name ?? obj.value).trim();
+        const label = str(obj.label ?? obj.title ?? obj.name_ar ?? key).trim();
+        if (!key) return null;
+        return {
+          key,
+          label: label || key,
+          required: boolVal(obj.required) === true,
+        };
+      })
+      .filter((x): x is ImportFieldOption => x !== null);
+  } else if (rawFields && typeof rawFields === 'object') {
+    fieldOptions = Object.entries(rawFields as Record<string, unknown>).map(([key, val]) => {
+      if (val && typeof val === 'object') {
+        const obj = val as Record<string, unknown>;
+        return {
+          key,
+          label: str(obj.label ?? obj.title ?? key),
+          required: boolVal(obj.required) === true,
+        };
+      }
+      return { key, label: str(val, key) };
+    });
+  }
+
+  const isSingleMapVal = boolVal(
+    data.is_single_map ?? res.is_single_map ?? data.isSingleMap
+  );
+  const isSingleMap = isSingleMapVal ?? fallbackSingleMap;
+
+  const filteredFields = (fieldOptions.length > 0 ? fieldOptions : DEFAULT_IMPORT_FIELD_OPTIONS)
+    .filter((f) => isSingleMap || f.key !== 'neighborhood');
+
+  return {
+    stageToken: str(data.stage_token ?? res.stage_token ?? data.stageToken).trim(),
+    format: str(data.format ?? res.format ?? 'text').trim(),
+    sheets,
+    activeSheetIndex: Math.round(
+      num(data.sheet_index ?? res.sheet_index ?? data.active_sheet_index, 0)
+    ),
+    headers,
+    sampleRows,
+    suggestedMap,
+    fieldOptions: filteredFields,
+    totalRows: Math.round(
+      num(data.total_rows ?? res.total_rows ?? data.totalRows, sampleRows.length)
+    ),
+    isSingleMap,
+    message: nonEmptyStr(res.message, data.message),
+  };
+}
+
+function normalizeImportBatchResponse(
+  res: Record<string, unknown>,
+  fallbackSingleMap: boolean
+): ImportBuildBatchResponse {
+  const data = unwrapApiData(res);
+  const batchObj =
+    data.batch && typeof data.batch === 'object' && !Array.isArray(data.batch)
+      ? (data.batch as Record<string, unknown>)
+      : data;
+
+  const rawRows = Array.isArray(batchObj.rows ?? data.rows ?? res.rows)
+    ? ((batchObj.rows ?? data.rows ?? res.rows) as unknown[])
+    : [];
+  const rows = rawRows
+    .map((r, idx) => mapImportBatchRow(r, idx + 1))
+    .filter((r): r is ImportBatchRow => r !== null);
+
+  const activeRows = rows.filter((r) => !r.deleted && r.status !== 'skipped');
+  const computedValid = activeRows.filter((r) => r.status === 'valid').length;
+  const computedWarning = activeRows.filter((r) => r.status === 'warning').length;
+  const computedError = activeRows.filter((r) => r.status === 'error').length;
+  const computedAutoCorrected = activeRows.filter((r) => r.isGeoAutoCorrected).length;
+
+  const isSingleMapVal = boolVal(
+    batchObj.is_single_map ?? data.is_single_map ?? res.is_single_map ?? data.isSingleMap
+  );
+  const isSingleMap = isSingleMapVal ?? fallbackSingleMap;
+
+  const currencySymbol = extractCurrencySymbol(batchObj, data, res);
+  const references = normalizeImportReferences(
+    data.references ?? res.references ?? batchObj.references
+  );
+
+  return {
+    batchId: nonEmptyStr(batchObj.batch_id, data.batch_id, res.batch_id, batchObj.id),
+    batchToken: str(
+      batchObj.batch_token ?? data.batch_token ?? res.batch_token ?? batchObj.token
+    ).trim(),
+    status: nonEmptyStr(batchObj.status, data.status),
+    totalRows: Math.round(
+      firstDefinedNum(batchObj.total_rows, data.total_rows, res.total_rows) ?? activeRows.length
+    ),
+    validRows: Math.round(
+      firstDefinedNum(batchObj.valid_rows, data.valid_rows, res.valid_rows) ?? computedValid
+    ),
+    warningRows: Math.round(
+      firstDefinedNum(batchObj.warning_rows, data.warning_rows, res.warning_rows) ??
+        computedWarning
+    ),
+    errorRows: Math.round(
+      firstDefinedNum(batchObj.error_rows, data.error_rows, res.error_rows) ?? computedError
+    ),
+    geoAutoCorrectedCount: Math.round(
+      firstDefinedNum(
+        batchObj.geo_auto_corrected_count,
+        data.geo_auto_corrected_count,
+        res.geo_auto_corrected_count,
+        data.auto_corrected_count
+      ) ?? computedAutoCorrected
+    ),
+    rows,
+    references,
+    isSingleMap,
+    currencySymbol,
+    message: nonEmptyStr(res.message, data.message),
+  };
+}
+
+export async function previewBulkImportFile(params: {
+  file?: File;
+  sheetIndex?: number;
+  reuseStageToken?: string;
+  fallbackSingleMap?: boolean;
+}): Promise<ImportPreviewResponse> {
+  const formData = new FormData();
+  if (params.file) {
+    formData.append('file', params.file);
+  }
+  if (params.sheetIndex !== undefined) {
+    formData.append('sheet_index', String(params.sheetIndex));
+  }
+  if (params.reuseStageToken) {
+    formData.append('reuse_stage_token', params.reuseStageToken);
+  }
+  const res = await apiRequest<Record<string, unknown>>('/client/import_preview.php', {
+    method: 'POST',
+    formData,
+  });
+  return normalizeImportPreviewResponse(res, Boolean(params.fallbackSingleMap));
+}
+
+export async function previewBulkImportText(params: {
+  pastedText: string;
+  fallbackSingleMap?: boolean;
+}): Promise<ImportPreviewResponse> {
+  const res = await apiRequest<Record<string, unknown>>('/client/import_preview.php', {
+    method: 'POST',
+    body: {
+      pasted_text: params.pastedText,
+    },
+  });
+  return normalizeImportPreviewResponse(res, Boolean(params.fallbackSingleMap));
+}
+
+export async function buildBulkImportBatch(params: {
+  stageToken: string;
+  colMap: Record<string, string>;
+  options?: Record<string, unknown>;
+  fallbackSingleMap?: boolean;
+}): Promise<ImportBuildBatchResponse> {
+  const res = await apiRequest<Record<string, unknown>>('/client/import_build_batch.php', {
+    method: 'POST',
+    body: {
+      stage_token: params.stageToken,
+      col_map: params.colMap,
+      options: params.options || {},
+    },
+  });
+  return normalizeImportBatchResponse(res, Boolean(params.fallbackSingleMap));
+}
+
+export async function fetchBulkImportBatches(
+  signal?: AbortSignal
+): Promise<ImportBatchSummary[]> {
+  const res = await apiRequest<Record<string, unknown>>('/client/import_batch.php', {
+    method: 'GET',
+    signal,
+  });
+  const data = unwrapApiData(res);
+  const rawList = Array.isArray(data.batches ?? res.batches ?? data.items)
+    ? ((data.batches ?? res.batches ?? data.items) as unknown[])
+    : Array.isArray(res.data)
+    ? (res.data as unknown[])
+    : [];
+
+  return rawList
+    .map((item): ImportBatchSummary | null => {
+      if (!item || typeof item !== 'object') return null;
+      const obj = item as Record<string, unknown>;
+      const batchToken = str(obj.batch_token ?? obj.token ?? obj.id).trim();
+      if (!batchToken) return null;
+      const status = str(obj.status ?? 'draft').trim();
+      return {
+        batchId: nonEmptyStr(obj.batch_id, obj.id),
+        batchToken,
+        status,
+        statusLabel: nonEmptyStr(obj.status_label, obj.statusLabel),
+        sourceName: nonEmptyStr(obj.source_name, obj.file_name, obj.filename, obj.label),
+        format: nonEmptyStr(obj.format),
+        totalRows: Math.round(num(obj.total_rows ?? obj.totalRows, 0)),
+        validRows: Math.round(num(obj.valid_rows ?? obj.validRows, 0)),
+        warningRows: Math.round(num(obj.warning_rows ?? obj.warningRows, 0)),
+        errorRows: Math.round(num(obj.error_rows ?? obj.errorRows, 0)),
+        importedCount: firstDefinedNum(obj.imported_count, obj.importedCount),
+        createdAt: nonEmptyStr(obj.created_at, obj.createdAt),
+        updatedAt: nonEmptyStr(obj.updated_at, obj.updatedAt),
+      };
+    })
+    .filter((x): x is ImportBatchSummary => x !== null);
+}
+
+export async function fetchBulkImportBatchDetail(params: {
+  batchToken: string;
+  fallbackSingleMap?: boolean;
+  signal?: AbortSignal;
+}): Promise<ImportBuildBatchResponse> {
+  const res = await apiRequest<Record<string, unknown>>('/client/import_batch.php', {
+    method: 'GET',
+    params: { batch_token: params.batchToken },
+    signal: params.signal,
+  });
+  return normalizeImportBatchResponse(res, Boolean(params.fallbackSingleMap));
+}
+
+export async function updateBulkImportRows(params: {
+  batchToken: string;
+  batchId?: string;
+  rows: Array<{
+    row_index: number;
+    receiver_name?: string;
+    receiver_phone?: string;
+    cod_amount?: number;
+    address?: string;
+    notes?: string;
+    content_description?: string;
+    quantity?: number;
+    payment_method?: string;
+    governorate_id?: string | number | null;
+    governorate_name?: string;
+    area_id?: string | number | null;
+    area_name?: string;
+    neighborhood_id?: string | number | null;
+    neighborhood_name?: string;
+    deleted?: boolean;
+    skip?: boolean;
+  }>;
+  fallbackSingleMap?: boolean;
+}): Promise<ImportBuildBatchResponse> {
+  const res = await apiRequest<Record<string, unknown>>('/client/import_batch.php', {
+    method: 'POST',
+    body: {
+      action: 'update_rows',
+      batch_token: params.batchToken,
+      batch_id: params.batchId,
+      rows: params.rows,
+      payload_json: JSON.stringify(params.rows),
+    },
+  });
+  return normalizeImportBatchResponse(res, Boolean(params.fallbackSingleMap));
+}
+
+export async function confirmBulkImportBatch(params: {
+  batchToken: string;
+  batchId?: string;
+  includeWarnings?: boolean;
+}): Promise<ImportConfirmResult> {
+  const res = await apiRequest<Record<string, unknown>>('/client/import_batch.php', {
+    method: 'POST',
+    body: {
+      action: 'confirm',
+      batch_token: params.batchToken,
+      batch_id: params.batchId,
+      include_warnings: params.includeWarnings === true,
+    },
+  });
+  const data = unwrapApiData(res);
+  const rawTrackings = data.tracking_numbers ?? res.tracking_numbers ?? data.awbs;
+  const trackingNumbers = Array.isArray(rawTrackings)
+    ? rawTrackings.map((t) => str(t).trim()).filter(Boolean)
+    : [];
+
+  return {
+    batchId: nonEmptyStr(data.batch_id, res.batch_id, params.batchId),
+    batchToken: nonEmptyStr(data.batch_token, res.batch_token, params.batchToken),
+    importedCount: Math.round(
+      num(
+        data.imported_count ??
+          res.imported_count ??
+          data.created_count ??
+          data.success_count ??
+          trackingNumbers.length,
+        0
+      )
+    ),
+    skippedCount: Math.round(num(data.skipped_count ?? res.skipped_count, 0)),
+    failedCount: Math.round(num(data.failed_count ?? res.failed_count, 0)),
+    trackingNumbers,
+    message:
+      nonEmptyStr(res.message, data.message) || 'تم رفع الشحنات وتأكيد الدفعة بنجاح',
+  };
+}
+
+export async function cancelBulkImportBatch(params: {
+  batchToken: string;
+  batchId?: string;
+}): Promise<{ message: string }> {
+  const res = await apiRequest<Record<string, unknown>>('/client/import_batch.php', {
+    method: 'POST',
+    body: {
+      action: 'cancel',
+      batch_token: params.batchToken,
+      batch_id: params.batchId,
+    },
+  });
+  const data = unwrapApiData(res);
+  return {
+    message: nonEmptyStr(res.message, data.message) || 'تم إلغاء الدفعة بنجاح',
+  };
+}

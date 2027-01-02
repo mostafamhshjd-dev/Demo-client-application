@@ -6,6 +6,7 @@ import {
   Clock,
   Copy,
   Eye,
+  FileSpreadsheet,
   MessageCircle,
   Package,
   Phone,
@@ -180,21 +181,31 @@ export const ShipmentsHubScreen: React.FC<ShipmentsHubScreenProps> = ({
   return (
     <div className="flex flex-col w-full gap-4 text-right">
       {/* Operational Telemetry Header Row */}
-      <div className="flex items-center justify-between bg-surface-container-low px-4 py-2.5 rounded-xl shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-surface-container-low px-4 py-2.5 rounded-xl shadow-sm">
         <div className="flex items-center gap-2 text-xs text-on-surface-variant font-telemetry">
           <span className="font-semibold text-secondary">إجمالي النتائج: {total} شحنة</span>
           <span aria-hidden="true">·</span>
           <span>صفحة {page} من {totalPages}</span>
         </div>
-        <button
-          type="button"
-          onClick={handleManualRefresh}
-          disabled={loading || isRefreshing || isCoolingDown}
-          className="flex items-center gap-1.5 text-xs text-tertiary font-semibold hover:underline disabled:opacity-60"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading || isRefreshing ? 'animate-spin' : ''}`} />
-          <span>{isCoolingDown ? `تحديث الآن (${cooldownSeconds}ث)` : 'تحديث الآن'}</span>
-        </button>
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => onNavigate('bulk-import')}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-secondary/15 hover:bg-secondary/25 text-secondary text-xs font-bold transition-colors whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>استيراد شيت</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleManualRefresh}
+            disabled={loading || isRefreshing || isCoolingDown}
+            className="flex items-center gap-1.5 text-xs text-tertiary font-semibold hover:underline disabled:opacity-60 whitespace-nowrap"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading || isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{isCoolingDown ? `تحديث الآن (${cooldownSeconds}ث)` : 'تحديث الآن'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Smart Search Bar */}

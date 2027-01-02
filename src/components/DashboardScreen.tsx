@@ -6,6 +6,7 @@ import {
   Banknote,
   CheckCircle2,
   ChevronLeft,
+  FileSpreadsheet,
   MapPin,
   Navigation,
   Package,
@@ -221,13 +222,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             </div>
           </div>
 
-          <div className="mt-5 pt-2 relative z-10">
+          <div className="mt-5 pt-2 relative z-10 flex flex-col sm:flex-row gap-2.5">
             <button
               type="button"
               onClick={() =>
                 onNavigate(quickDispatchActive ? 'quick-order' : 'create-dispatch-order')
               }
-              className="w-full flex items-center justify-between px-4 py-3 rounded-lg bg-secondary text-on-secondary text-sm font-bold shadow-md active:scale-[0.98] transition-all group"
+              className="flex-1 flex items-center justify-between px-4 py-3 rounded-lg bg-secondary text-on-secondary text-sm font-bold shadow-md active:scale-[0.98] transition-all group"
             >
               <span className="flex items-center gap-2">
                 <span className="w-6 h-6 rounded-md bg-on-secondary/15 flex items-center justify-center">
@@ -239,7 +240,15 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     : 'إضافة شحنة جديدة ومستعجلة'}
                 </span>
               </span>
-              <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
+              <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform shrink-0" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('bulk-import')}
+              className="sm:w-auto flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-surface-container-highest hover:bg-surface-bright border border-secondary/30 text-secondary text-sm font-bold shadow-sm active:scale-[0.98] transition-all whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-4 h-4 shrink-0" />
+              <span>استيراد شيت / رفع أوردرات</span>
             </button>
           </div>
         </section>
